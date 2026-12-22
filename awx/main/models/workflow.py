@@ -119,6 +119,7 @@ class WorkflowNodeBase(CreatedModifiedModel, LaunchTimeConfig):
             'labels',
             'instance_groups',
             'execution_environment',
+            'project_environment',
         ]
 
     def create_workflow_job_node(self, **kwargs):
@@ -170,6 +171,7 @@ class WorkflowJobTemplateNode(WorkflowNodeBase):
         'identifier',
         'labels',
         'execution_environment',
+        'project_environment',
         'instance_groups',
     ]
     REENCRYPTION_BLOCKLIST_AT_COPY = ['extra_data', 'survey_passwords']
@@ -332,6 +334,10 @@ class WorkflowJobNode(WorkflowNodeBase):
 
             # NOTE: no special rules for instance_groups, because they do not merge
             # or labels, because they do not propogate WFJT-->node at all
+
+            # A branch from the WFJT, if the job template takes it, replaces the environment from the node
+            if wj_prompts_data.get('scm_branch') and getattr(ujt_obj, 'ask_scm_branch_on_launch', False):
+                node_prompts_data.pop('project_environment', None)
 
             # Combine WFJT prompts with node here, WFJT at higher level
             node_prompts_data.update(wj_prompts_data)

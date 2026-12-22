@@ -36,6 +36,7 @@ class WorkflowJobTemplateNode(HasCreate, base.Base):
             'forks',
             'timeout',
             'execution_environment',
+            'project_environment',
         )
 
         update_payload(payload, optional_fields, kwargs)

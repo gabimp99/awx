@@ -17,3 +17,12 @@ class ActiveJobConflict(ValidationError):
         # Declare detail afterwards circumvent this behavior.
         super(ActiveJobConflict, self).__init__()
         self.detail = {"error": _("Resource is being used by running jobs."), "active_jobs": active_jobs}
+
+
+class ProjectEnvironmentInUse(ValidationError):
+    status_code = 409
+
+    def __init__(self, dependents):
+        super(ProjectEnvironmentInUse, self).__init__()
+        # Set after __init__ for the same reason as in ActiveJobConflict
+        self.detail = {"error": _("Environment is being used by other resources."), "dependents": dependents}

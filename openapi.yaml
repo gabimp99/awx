@@ -13558,6 +13558,221 @@ paths:
         '200':
           description: No response body
       x-ai-description: Return basic information about this instance
+  /api/v2/project_environments/:
+    get:
+      operationId: project_environments_list
+      parameters:
+      - in: query
+        name: order
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - in: query
+        name: order_by
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: role_level
+        schema:
+          type: string
+        description: Filter by role level for RBAC
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by object type. Supports comma-separated values for multiple
+          types.
+      tags:
+      - project_environments
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectEnvironmentList'
+          description: ''
+      x-ai-description: A list of project environments. Each one is a named branch,
+        tag or commit of a project that job templates can use.
+    post:
+      operationId: project_environments_create
+      tags:
+      - project_environments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectEnvironmentRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
+      x-ai-description: Create a new project environment, a named branch, tag or commit
+        of a project.
+  /api/v2/project_environments/{id}/:
+    get:
+      operationId: project_environments_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
+    put:
+      operationId: project_environments_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectEnvironmentRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
+    patch:
+      operationId: project_environments_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectEnvironmentRequest'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
+    delete:
+      operationId: project_environments_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      responses:
+        '204':
+          description: No response body
+  /api/v2/project_environments/{id}/activity_stream/:
+    get:
+      operationId: project_environments_activity_stream_list
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      - in: query
+        name: order
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - in: query
+        name: order_by
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: role_level
+        schema:
+          type: string
+        description: Filter by role level for RBAC
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by object type. Supports comma-separated values for multiple
+          types.
+      tags:
+      - project_environments
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedActivityStreamList'
+          description: ''
   /api/v2/project_updates/:
     get:
       operationId: project_updates_list
@@ -14237,6 +14452,90 @@ paths:
                 $ref: '#/components/schemas/Copy'
           description: ''
       x-ai-description: Create a copy of a project
+  /api/v2/projects/{id}/environments/:
+    get:
+      operationId: projects_environments_list
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      - in: query
+        name: order
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - in: query
+        name: order_by
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: role_level
+        schema:
+          type: string
+        description: Filter by role level for RBAC
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by object type. Supports comma-separated values for multiple
+          types.
+      tags:
+      - projects
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectEnvironmentList'
+          description: ''
+    post:
+      operationId: projects_environments_create
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectEnvironmentRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
   /api/v2/projects/{id}/inventories/:
     get:
       operationId: projects_inventories_retrieve
@@ -24822,6 +25121,9 @@ components:
         execution_environment:
           type: integer
           minimum: 1
+        project_environment:
+          type: integer
+          minimum: 1
         forks:
           type: integer
           minimum: 0
@@ -24963,6 +25265,9 @@ components:
           x-spec-enum-id: 8cfb81af905b865a
           nullable: true
         execution_environment:
+          type: integer
+          minimum: 1
+        project_environment:
           type: integer
           minimum: 1
         forks:
@@ -28120,6 +28425,11 @@ components:
           description: Branch to use in job run. Project default used if blank. Only
             allowed if project allow_override field is set to true.
           maxLength: 1024
+        project_environment:
+          type: integer
+          nullable: true
+          description: Environment of the project that determines the branch, tag
+            or commit to use in job run.
         forks:
           type: integer
           maximum: 9223372036854775807
@@ -28643,6 +28953,10 @@ components:
           type: boolean
           readOnly: true
           nullable: true
+        ask_project_environment_on_launch:
+          type: boolean
+          readOnly: true
+          nullable: true
         ask_variables_on_launch:
           type: boolean
           readOnly: true
@@ -28782,6 +29096,9 @@ components:
           type: string
           writeOnly: true
         execution_environment:
+          type: integer
+          writeOnly: true
+        project_environment:
           type: integer
           writeOnly: true
         labels:
@@ -28973,6 +29290,11 @@ components:
           description: Branch to use in job run. Project default used if blank. Only
             allowed if project allow_override field is set to true.
           maxLength: 1024
+        project_environment:
+          type: integer
+          nullable: true
+          description: Environment of the project that determines the branch, tag
+            or commit to use in job run.
         forks:
           type: integer
           maximum: 9223372036854775807
@@ -29216,6 +29538,11 @@ components:
           description: Branch to use in job run. Project default used if blank. Only
             allowed if project allow_override field is set to true.
           maxLength: 1024
+        project_environment:
+          type: integer
+          nullable: true
+          description: Environment of the project that determines the branch, tag
+            or commit to use in job run.
         forks:
           type: integer
           maximum: 9223372036854775807
@@ -29333,6 +29660,10 @@ components:
           default: ''
           maxLength: 1024
         ask_scm_branch_on_launch:
+          type: boolean
+          nullable: true
+          default: false
+        ask_project_environment_on_launch:
           type: boolean
           nullable: true
           default: false
@@ -29507,6 +29838,11 @@ components:
           description: Branch to use in job run. Project default used if blank. Only
             allowed if project allow_override field is set to true.
           maxLength: 1024
+        project_environment:
+          type: integer
+          nullable: true
+          description: Environment of the project that determines the branch, tag
+            or commit to use in job run.
         forks:
           type: integer
           maximum: 9223372036854775807
@@ -29582,6 +29918,10 @@ components:
           default: ''
           maxLength: 1024
         ask_scm_branch_on_launch:
+          type: boolean
+          nullable: true
+          default: false
+        ask_project_environment_on_launch:
           type: boolean
           nullable: true
           default: false
@@ -30859,6 +31199,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Organization'
+    PaginatedProjectEnvironmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectEnvironment'
     PaginatedProjectList:
       type: object
       required:
@@ -32298,6 +32661,11 @@ components:
           description: Branch to use in job run. Project default used if blank. Only
             allowed if project allow_override field is set to true.
           maxLength: 1024
+        project_environment:
+          type: integer
+          nullable: true
+          description: Environment of the project that determines the branch, tag
+            or commit to use in job run.
         forks:
           type: integer
           maximum: 9223372036854775807
@@ -32373,6 +32741,10 @@ components:
           default: ''
           maxLength: 1024
         ask_scm_branch_on_launch:
+          type: boolean
+          nullable: true
+          default: false
+        ask_project_environment_on_launch:
           type: boolean
           nullable: true
           default: false
@@ -32589,6 +32961,28 @@ components:
           description: The query path for the OPA policy to evaluate prior to job
             execution. The query path should be formatted as package/rule.
           maxLength: 128
+    PatchedProjectEnvironmentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 512
+        description:
+          type: string
+          nullable: true
+          default: ''
+        project:
+          type: integer
+          description: The project this environment belongs to.
+        scm_branch:
+          type: string
+          nullable: true
+          minLength: 1
+          description: Specific branch, tag or commit of the project to use in this
+            environment.
+          maxLength: 1024
     PatchedProjectRequest:
       type: object
       properties:
@@ -32837,6 +33231,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -33803,6 +34202,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -34138,6 +34542,77 @@ components:
           readOnly: true
       required:
       - name
+    ProjectEnvironment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        type:
+          type: string
+          readOnly: true
+        url:
+          type: string
+          readOnly: true
+        related:
+          type: string
+          readOnly: true
+        summary_fields:
+          type: string
+          readOnly: true
+        created:
+          type: string
+          readOnly: true
+        modified:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          nullable: true
+          maxLength: 512
+        description:
+          type: string
+          nullable: true
+          default: ''
+        project:
+          type: integer
+          description: The project this environment belongs to.
+        scm_branch:
+          type: string
+          nullable: true
+          description: Specific branch, tag or commit of the project to use in this
+            environment.
+          maxLength: 1024
+      required:
+      - name
+      - project
+      - scm_branch
+    ProjectEnvironmentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 512
+        description:
+          type: string
+          nullable: true
+          default: ''
+        project:
+          type: integer
+          description: The project this environment belongs to.
+        scm_branch:
+          type: string
+          nullable: true
+          minLength: 1
+          description: Specific branch, tag or commit of the project to use in this
+            environment.
+          maxLength: 1024
+      required:
+      - name
+      - project
+      - scm_branch
     ProjectInventories:
       type: object
       properties:
@@ -35650,6 +36125,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -35809,6 +36289,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -36914,6 +37399,7 @@ components:
             notification_templates: <name>++<organization.name>
             job_templates: <name>++<organization.name>
             projects: <name>++<organization.name>
+            project_environments: <name>++<project.name>++<organization.name>
             inventories: <name>++<organization.name>
             hosts: <name>++<inventory.name>++<organization.name>
             groups: <name>++<inventory.name>++<organization.name>
@@ -36977,6 +37463,12 @@ components:
               adj_list:
               - - organization
                 - organizations
+            project_environments:
+              fields:
+              - name
+              adj_list:
+              - - project
+                - projects
             inventories:
               fields:
               - name
@@ -40219,6 +40711,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -40367,6 +40864,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -40689,6 +41191,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -40864,6 +41371,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -40975,6 +41487,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0
@@ -41079,6 +41596,11 @@ components:
           type: integer
           nullable: true
           description: The container image to be used for execution.
+        project_environment:
+          type: integer
+          nullable: true
+          description: Project environment applied as a prompt, assuming job template
+            prompts for project environment
         forks:
           type: integer
           minimum: 0

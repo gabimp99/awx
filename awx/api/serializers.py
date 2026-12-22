@@ -84,6 +84,7 @@ from awx.main.models import (
     NotificationTemplate,
     Organization,
     Project,
+    ProjectEnvironment,
     ProjectUpdate,
     ProjectUpdateEvent,
     ReceptorAddress,
@@ -171,6 +172,7 @@ SUMMARIZABLE_FK_FIELDS = {
     'project': DEFAULT_SUMMARY_FIELDS + ('status', 'scm_type', 'allow_override'),
     'source_project': DEFAULT_SUMMARY_FIELDS + ('status', 'scm_type', 'allow_override'),
     'project_update': DEFAULT_SUMMARY_FIELDS + ('status', 'failed'),
+    'project_environment': DEFAULT_SUMMARY_FIELDS + ('scm_branch',),
     'credential': DEFAULT_SUMMARY_FIELDS + ('kind', 'cloud', 'kubernetes', 'credential_type_id'),
     'signature_validation_credential': DEFAULT_SUMMARY_FIELDS + ('kind', 'credential_type_id'),
     'job': DEFAULT_SUMMARY_FIELDS + ('status', 'failed', 'elapsed', 'type', 'canceled_on'),
@@ -1565,6 +1567,7 @@ class ProjectSerializer(CleanTextMixin, UnifiedJobTemplateSerializer, ProjectOpt
             dict(
                 teams=self.reverse('api:project_teams_list', kwargs={'pk': obj.pk}),
                 playbooks=self.reverse('api:project_playbooks', kwargs={'pk': obj.pk}),
+                environments=self.reverse('api:project_environments_list', kwargs={'pk': obj.pk}),
                 inventory_files=self.reverse('api:project_inventories', kwargs={'pk': obj.pk}),
                 update=self.reverse('api:project_update_view', kwargs={'pk': obj.pk}),
                 project_updates=self.reverse('api:project_updates_list', kwargs={'pk': obj.pk}),
@@ -1617,11 +1620,36 @@ class ProjectSerializer(CleanTextMixin, UnifiedJobTemplateSerializer, ProjectOpt
                         }
                     )
 
+        if self.instance and 'scm_type' in attrs and attrs['scm_type'] not in ProjectEnvironment.SUPPORTED_SCM_TYPES:
+            if self.instance.environments.exists():
+                raise serializers.ValidationError({'scm_type': _('Environments of this project must be deleted, they need a git or svn project.')})
+
         if get_field_from_model_or_attrs('scm_type') == '':
             for fd in ('scm_update_on_launch', 'scm_delete_on_update', 'scm_track_submodules', 'scm_clean'):
                 if get_field_from_model_or_attrs(fd):
                     raise serializers.ValidationError({fd: _('Update options must be set to false for manual projects.')})
         return super(ProjectSerializer, self).validate(attrs)
+
+
+class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
+    show_capabilities = ['edit', 'delete']
+
+    class Meta:
+        model = ProjectEnvironment
+        fields = ('*', 'project', 'scm_branch')
+
+    def get_related(self, obj):
+        res = super(ProjectEnvironmentSerializer, self).get_related(obj)
+        res['project'] = self.reverse('api:project_detail', kwargs={'pk': obj.project_id})
+        res['activity_stream'] = self.reverse('api:project_environment_activity_stream_list', kwargs={'pk': obj.pk})
+        return res
+
+    def validate_project(self, value):
+        if self.instance and value.pk != self.instance.project_id:
+            raise serializers.ValidationError(_('Cannot change the project of an environment.'))
+        if value.scm_type not in ProjectEnvironment.SUPPORTED_SCM_TYPES:
+            raise serializers.ValidationError(_('Environments can only be used with git or svn projects.'))
+        return value
 
 
 class ProjectPlaybooksSerializer(ProjectSerializer):
@@ -3461,6 +3489,7 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
             'project',
             'playbook',
             'scm_branch',
+            'project_environment',
             'forks',
             'limit',
             'verbosity',
@@ -3488,6 +3517,8 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
                 res['project'] = self.reverse('api:project_detail', kwargs={'pk': obj.project.pk})
         except ObjectDoesNotExist:
             setattr(obj, 'project', None)
+        if obj.project_environment_id:
+            res['project_environment'] = self.reverse('api:project_environment_detail', kwargs={'pk': obj.project_environment_id})
         if obj.organization_id:
             res['organization'] = self.reverse('api:organization_detail', kwargs={'pk': obj.organization_id})
         if isinstance(obj, UnifiedJobTemplate):
@@ -3515,10 +3546,16 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
             playbook = attrs.get('playbook', self.instance and self.instance.playbook or '')
             scm_branch = attrs.get('scm_branch', self.instance.scm_branch if self.instance else None)
             ask_scm_branch_on_launch = attrs.get('ask_scm_branch_on_launch', self.instance.ask_scm_branch_on_launch if self.instance else None)
+            project_environment = attrs.get('project_environment', self.instance.project_environment if self.instance else None)
+            ask_project_environment_on_launch = attrs.get(
+                'ask_project_environment_on_launch', getattr(self.instance, 'ask_project_environment_on_launch', None)
+            )
             if not project:
                 raise serializers.ValidationError({'project': _('This field is required.')})
+            # The list of playbooks is only known for the default branch of the project
+            can_use_other_branch = bool(project.allow_override or project_environment or ask_project_environment_on_launch)
             playbook_not_found = bool(
-                (project and project.scm_type and (not project.allow_override) and playbook and force_str(playbook) not in project.playbook_files)
+                (project and project.scm_type and (not can_use_other_branch) and playbook and force_str(playbook) not in project.playbook_files)
                 or (project and not project.scm_type and playbook and force_str(playbook) not in project.playbooks)  # manual
             )
             if playbook_not_found:
@@ -3529,6 +3566,10 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
                 raise serializers.ValidationError({'scm_branch': _('Project does not allow overriding branch.')})
             if ask_scm_branch_on_launch and not project.allow_override:
                 raise serializers.ValidationError({'ask_scm_branch_on_launch': _('Project does not allow overriding branch.')})
+            if project_environment and project_environment.project_id != project.pk:
+                raise serializers.ValidationError({'project_environment': _('Environment does not belong to the project.')})
+            if project_environment and scm_branch:
+                raise serializers.ValidationError({'project_environment': _('Branch and project environment can not be used at the same time.')})
 
         ret = super(JobOptionsSerializer, self).validate(attrs)
         return ret
@@ -3598,6 +3639,7 @@ class JobTemplateSerializer(CleanTextMixin, JobTemplateMixin, UnifiedJobTemplate
             '*',
             'host_config_key',
             'ask_scm_branch_on_launch',
+            'ask_project_environment_on_launch',
             'ask_diff_mode_on_launch',
             'ask_variables_on_launch',
             'ask_limit_on_launch',
@@ -3910,7 +3952,7 @@ class JobCreateScheduleSerializer(LabelsListMixin, BaseSerializer):
         try:
             config = obj.launch_config
             ret = config.prompts_dict(display=True)
-            for field_name in ('inventory', 'execution_environment'):
+            for field_name in ('inventory', 'execution_environment', 'project_environment'):
                 if field_name in ret:
                     ret[field_name] = self._summarize(field_name, ret[field_name])
             for field_name, singular in (('credentials', 'credential'), ('instance_groups', 'instance_group')):
@@ -4348,6 +4390,7 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
             'diff_mode',
             'verbosity',
             'execution_environment',
+            'project_environment',
             'forks',
             'job_slice_count',
             'timeout',
@@ -4359,6 +4402,8 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
             res['inventory'] = self.reverse('api:inventory_detail', kwargs={'pk': obj.inventory_id})
         if obj.execution_environment_id:
             res['execution_environment'] = self.reverse('api:execution_environment_detail', kwargs={'pk': obj.execution_environment_id})
+        if obj.project_environment_id:
+            res['project_environment'] = self.reverse('api:project_environment_detail', kwargs={'pk': obj.project_environment_id})
         res['labels'] = self.reverse('api:{}_labels_list'.format(get_type_for_model(self.Meta.model)), kwargs={'pk': obj.pk})
         res['credentials'] = self.reverse('api:{}_credentials_list'.format(get_type_for_model(self.Meta.model)), kwargs={'pk': obj.pk})
         res['instance_groups'] = self.reverse('api:{}_instance_groups_list'.format(get_type_for_model(self.Meta.model)), kwargs={'pk': obj.pk})
@@ -4465,6 +4510,11 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
         else:
             # Only perform validation of prompts if prompts fields are provided
             errors = {}
+
+        # Needs the full state, because each field could be provided in a different request
+        if {'scm_branch', 'project_environment'} & requested_prompt_fields and mock_obj.project_environment and mock_obj.scm_branch:
+            if mock_obj.scm_branch != getattr(ujt, 'scm_branch', None):
+                errors.setdefault('scm_branch', _('Branch and project environment can not be used at the same time.'))
 
         # Remove all unprocessed $encrypted$ strings, indicating default usage
         if 'extra_data' in attrs and password_dict:
@@ -4884,6 +4934,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
     limit = serializers.CharField(required=False, write_only=True, allow_blank=True)
     verbosity = serializers.ChoiceField(required=False, choices=VERBOSITY_CHOICES, write_only=True)
     execution_environment = serializers.PrimaryKeyRelatedField(queryset=ExecutionEnvironment.objects.all(), required=False, write_only=True)
+    project_environment = serializers.PrimaryKeyRelatedField(queryset=ProjectEnvironment.objects.all(), required=False, write_only=True)
     labels = serializers.PrimaryKeyRelatedField(many=True, queryset=Label.objects.all(), required=False, write_only=True)
     forks = serializers.IntegerField(required=False, write_only=True, min_value=0)
     job_slice_count = serializers.IntegerField(required=False, write_only=True, min_value=0)
@@ -4907,6 +4958,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             'credentials',
             'credential_passwords',
             'ask_scm_branch_on_launch',
+            'ask_project_environment_on_launch',
             'ask_variables_on_launch',
             'ask_tags_on_launch',
             'ask_diff_mode_on_launch',
@@ -4930,6 +4982,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             'defaults',
             'verbosity',
             'execution_environment',
+            'project_environment',
             'labels',
             'forks',
             'job_slice_count',
@@ -4938,6 +4991,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
         )
         read_only_fields = (
             'ask_scm_branch_on_launch',
+            'ask_project_environment_on_launch',
             'ask_diff_mode_on_launch',
             'ask_variables_on_launch',
             'ask_limit_on_launch',
@@ -4980,6 +5034,12 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             elif field_name == 'execution_environment':
                 if obj.execution_environment_id:
                     defaults_dict[field_name] = {'id': obj.execution_environment.id, 'name': obj.execution_environment.name}
+                else:
+                    defaults_dict[field_name] = {}
+            elif field_name == 'project_environment':
+                if obj.project_environment_id:
+                    env = obj.project_environment
+                    defaults_dict[field_name] = {'id': env.id, 'name': env.name, 'scm_branch': env.scm_branch}
                 else:
                     defaults_dict[field_name] = {}
             elif field_name == 'labels':
@@ -5190,6 +5250,7 @@ class BulkJobNodeSerializer(WorkflowJobNodeSerializer):
     )
     inventory = serializers.IntegerField(required=False, min_value=1)
     execution_environment = serializers.IntegerField(required=False, min_value=1)
+    project_environment = serializers.IntegerField(required=False, min_value=1)
     # many-to-many fields
     credentials = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
     labels = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False)
@@ -5208,7 +5269,7 @@ class BulkJobNodeSerializer(WorkflowJobNodeSerializer):
 
     def get_validation_exclusions(self, obj=None):
         ret = super().get_validation_exclusions(obj)
-        ret.extend(['unified_job_template', 'inventory', 'execution_environment'])
+        ret.extend(['unified_job_template', 'inventory', 'execution_environment', 'project_environment'])
         return ret
 
 
@@ -5267,6 +5328,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
         requested_ujts = {j['unified_job_template'] for j in attrs['jobs']}
         requested_use_inventories = {job['inventory'] for job in attrs['jobs'] if 'inventory' in job}
         requested_use_execution_environments = {job['execution_environment'] for job in attrs['jobs'] if 'execution_environment' in job}
+        requested_use_project_environments = {job['project_environment'] for job in attrs['jobs'] if 'project_environment' in job}
         requested_use_credentials = set()
         requested_use_labels = set()
         requested_use_instance_groups = set()
@@ -5285,6 +5347,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
             "labels": {obj.id: obj for obj in Label.objects.filter(id__in=requested_use_labels)},
             "instance_groups": {obj.id: obj for obj in InstanceGroup.objects.filter(id__in=requested_use_instance_groups)},
             "execution_environment": {obj.id: obj for obj in ExecutionEnvironment.objects.filter(id__in=requested_use_execution_environments)},
+            "project_environment": {obj.id: obj for obj in ProjectEnvironment.objects.filter(id__in=requested_use_project_environments)},
         }
 
         ujts = {}
@@ -5312,6 +5375,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
         self.check_list_permission(Label, requested_use_labels)
         self.check_list_permission(InstanceGroup, requested_use_instance_groups)  # TODO: change to use_role for conflict
         self.check_list_permission(ExecutionEnvironment, requested_use_execution_environments)  # TODO: change if roles introduced
+        self.check_list_permission(ProjectEnvironment, requested_use_project_environments)
 
         jobs_object = self.get_objectified_jobs(attrs, key_to_obj_map)
 

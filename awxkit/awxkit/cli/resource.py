@@ -30,6 +30,7 @@ DEPRECATED_RESOURCES = {
     'notification_templates': 'notification_template',
     'organizations': 'organization',
     'projects': 'project',
+    'project_environments': 'project_environment',
     'project_updates': 'project_update',
     'roles': 'role',
     'schedules': 'schedule',

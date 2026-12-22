@@ -84,6 +84,11 @@ options:
         - Branch to use in job run. Project default used if blank. Only allowed if project allow_override field is set to true.
       required: False
       type: str
+    project_environment:
+      description:
+        - Name or ID of the environment of the project applied as a prompt, if job template prompts for project environment
+        - Can not be used at the same time as C(scm_branch). Set it to an empty string to remove the environment.
+      type: str
     timeout:
       description:
         - Timeout applied as a prompt, assuming job template prompts for timeout
@@ -211,6 +216,7 @@ def main():
         timeout=dict(type='int'),
         credentials=dict(type='list', elements='str'),
         scm_branch=dict(),
+        project_environment=dict(),
         job_type=dict(choices=['run', 'check']),
         job_tags=dict(),
         skip_tags=dict(),
@@ -241,6 +247,7 @@ def main():
     timeout = module.params.get('timeout')
     credentials = module.params.get('credentials')
     scm_branch = module.params.get('scm_branch')
+    project_environment = module.params.get('project_environment')
     job_type = module.params.get('job_type')
     job_tags = module.params.get('job_tags')
     skip_tags = module.params.get('skip_tags')
@@ -261,9 +268,11 @@ def main():
     if organization:
         search_fields['organization'] = module.resolve_name_to_id('organizations', organization)
     unified_job_template_id = None
+    unified_job_template_data = None
     if unified_job_template:
         search_fields['name'] = unified_job_template
-        unified_job_template_id = module.get_one('unified_job_templates', **{'data': search_fields})['id']
+        unified_job_template_data = module.get_one('unified_job_templates', **{'data': search_fields})
+        unified_job_template_id = unified_job_template_data['id']
         sched_search_fields['unified_job_template'] = unified_job_template_id
 
     # Attempt to look up an existing item based on the provided data
@@ -333,6 +342,10 @@ def main():
         new_fields['inventory'] = inventory_id
     if scm_branch is not None:
         new_fields['scm_branch'] = scm_branch
+    if project_environment is not None:
+        if not unified_job_template and existing_item:
+            unified_job_template_data = module.get_exactly_one('unified_job_templates', data={'id': existing_item['unified_job_template']})
+        new_fields['project_environment'] = module.resolve_project_environment(project_environment, unified_job_template_data)
     if job_type is not None:
         new_fields['job_type'] = job_type
     if job_tags is not None:

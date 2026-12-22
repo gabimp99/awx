@@ -8,6 +8,7 @@ name_to_id_endpoint_resolution:
   inventory: inventories
   organization: organizations
   project: projects
+  project_environment: project_environments
   source_project: projects
   team: teams
   unified_job_template: unified_job_templates

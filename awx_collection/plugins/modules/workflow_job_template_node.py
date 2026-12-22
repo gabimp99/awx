@@ -37,6 +37,11 @@ options:
       description:
         - SCM branch applied as a prompt, if job template prompts for SCM branch
       type: str
+    project_environment:
+      description:
+        - Name or ID of the environment of the project applied as a prompt, if job template prompts for project environment
+        - Can not be used at the same time as C(scm_branch). Set it to an empty string to remove the environment.
+      type: str
     job_type:
       description:
         - Job type applied as a prompt, if job template prompts for job type
@@ -265,6 +270,7 @@ def main():
         extra_data=dict(type='dict'),
         inventory=dict(),
         scm_branch=dict(),
+        project_environment=dict(),
         job_type=dict(choices=['run', 'check']),
         job_tags=dict(),
         skip_tags=dict(),
@@ -342,6 +348,7 @@ def main():
     if lookup_organization:
         search_fields['organization'] = module.resolve_name_to_id('organizations', lookup_organization)
 
+    ujt = None
     unified_job_template = module.params.get('unified_job_template')
     if unified_job_template:
         ujt = module.get_one('unified_job_templates', name_or_id=unified_job_template, **{'data': search_fields})
@@ -402,6 +409,12 @@ def main():
                 module.fail_json(msg='could not find execution_environment entry with name {0}'.format(execution_environment))
             else:
                 new_fields['execution_environment'] = ee['id']
+
+    project_environment = module.params.get('project_environment')
+    if project_environment is not None:
+        if ujt is None and existing_item:
+            ujt = module.get_exactly_one('unified_job_templates', data={'id': existing_item['unified_job_template']})
+        new_fields['project_environment'] = module.resolve_project_environment(project_environment, ujt)
 
     # In the case of a new object, the utils need to know it is a node
     new_fields['type'] = 'workflow_job_template_node'

@@ -3,6 +3,7 @@ import pytest
 # AWX
 from awx.main.models.jobs import JobTemplate, LaunchTimeConfigBase
 from awx.main.models.execution_environments import ExecutionEnvironment
+from awx.main.models.project_environments import ProjectEnvironment
 
 
 @pytest.fixture
@@ -42,13 +43,14 @@ class TestConfigCreation:
 
 
 @pytest.fixture
-def full_prompts_dict(inventory, credential, label, default_instance_group):
+def full_prompts_dict(inventory, project, credential, label, default_instance_group):
     ee = ExecutionEnvironment.objects.create(name='test-ee', image='quay.io/foo/bar')
     r = {
         'limit': 'foobar',
         'inventory': inventory,
         'credentials': [credential],
         'execution_environment': ee,
+        'project_environment': ProjectEnvironment.objects.create(name='test-env', project=project, scm_branch='dev'),
         'labels': [label],
         'instance_groups': [default_instance_group],
         'verbosity': 3,

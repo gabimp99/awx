@@ -32,6 +32,7 @@ action_groups:
     - notification_template
     - organization
     - project
+    - project_environment
     - project_update
     - role
     - role_definition

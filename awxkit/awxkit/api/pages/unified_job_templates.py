@@ -23,6 +23,7 @@ class UnifiedJobTemplate(HasStatus, base.Base):
         'timeout',
         'job_slice_count',
         'execution_environment',
+        'project_environment',
     )
 
     def __str__(self):

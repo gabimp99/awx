@@ -30,6 +30,7 @@ The standard pattern applies to the following fields:
  - Enabled survey allows restricted use of `extra_vars`, only for variables in survey (with qualifiers)
  - `ask_credential_on_launch` allows use of `credentials`
  - `ask_inventory_on_launch` allows use of `inventory`
+ - `ask_project_environment_on_launch` allows use of `project_environment`, which can not be used at the same time as `scm_branch`, see [project environments](./project_environments.md)
 
 Surveys are a special-case of prompting for variables - applying a survey to
 a template allows variable names in the survey spec (requires the survey

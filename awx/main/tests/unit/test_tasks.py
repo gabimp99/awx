@@ -27,6 +27,7 @@ from awx.main.models import (
     Notification,
     Organization,
     Project,
+    ProjectEnvironment,
     ProjectUpdate,
     UnifiedJob,
     User,
@@ -1166,6 +1167,7 @@ class TestProjectUpdateGalaxyCredentials(TestJobExecution):
     def project_update(self, execution_environment):
         org = Organization(pk=1)
         proj = Project(pk=1, organization=org)
+        proj._prefetched_objects_cache = {'environments': ProjectEnvironment.objects.none()}  # these tests have no database
         project_update = ProjectUpdate(pk=1, project=proj, scm_type='git')
         project_update.websocket_emit_status = mock.Mock()
         project_update.execution_environment = execution_environment

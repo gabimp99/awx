@@ -118,6 +118,7 @@ from awx.api.permissions import (
     IsSystemAdminOrAuditor,
 )
 from awx.api import renderers
+from awx.api.exceptions import ProjectEnvironmentInUse
 from awx.api import serializers
 from awx.api.validation_patterns import collect_survey_spec_text_errors
 from awx.api.metadata import RoleMetadata
@@ -988,6 +989,17 @@ class ProjectPlaybooks(RetrieveAPIView):
     resource_purpose = 'playbooks of a project'
 
 
+class ProjectEnvironmentsList(SubListCreateAPIView):
+    name = _("Project Environments")
+
+    model = models.ProjectEnvironment
+    serializer_class = serializers.ProjectEnvironmentSerializer
+    parent_model = models.Project
+    relationship = 'environments'
+    parent_key = 'project'
+    resource_purpose = 'environments of a project'
+
+
 class ProjectInventories(RetrieveAPIView):
     resource_purpose = 'inventories from a project'
     model = models.Project
@@ -1054,9 +1066,10 @@ class ProjectActivityStreamList(SubListAPIView):
         qs = self.request.user.get_queryset(self.model)
         if parent is None:
             return qs
-        elif parent.credential is None:
-            return qs.filter(project=parent)
-        return qs.filter(Q(project=parent) | Q(credential=parent.credential))
+        project_q = Q(project=parent) | Q(project_environment__project=parent)
+        if parent.credential is not None:
+            project_q |= Q(credential=parent.credential)
+        return qs.filter(project_q)
 
 
 class ProjectNotificationTemplatesAnyList(SubListCreateAttachDetachAPIView):
@@ -1110,6 +1123,45 @@ class ProjectUpdateView(RetrieveAPIView):
                 return Response(data, headers=headers, status=status.HTTP_202_ACCEPTED)
         else:
             return self.http_method_not_allowed(request, *args, **kwargs)
+
+
+class ProjectEnvironmentList(ListCreateAPIView):
+    model = models.ProjectEnvironment
+    serializer_class = serializers.ProjectEnvironmentSerializer
+    resource_purpose = 'project environments'
+
+    @extend_schema_if_available(
+        extensions={"x-ai-description": "A list of project environments. Each one is a named branch, tag or commit of a project that job templates can use."}
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
+    @extend_schema_if_available(extensions={"x-ai-description": "Create a new project environment, a named branch, tag or commit of a project."})
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+
+class ProjectEnvironmentDetail(RetrieveUpdateDestroyAPIView):
+    model = models.ProjectEnvironment
+    serializer_class = serializers.ProjectEnvironmentSerializer
+    resource_purpose = 'project environment detail'
+
+    def perform_destroy(self, instance, check_permission=True):
+        if check_permission and not self.has_delete_permission(instance):
+            raise PermissionDenied()
+        dependents = instance.get_dependent_resources()
+        if dependents:
+            raise ProjectEnvironmentInUse(dependents)
+        super().perform_destroy(instance, check_permission=False)
+
+
+class ProjectEnvironmentActivityStreamList(SubListAPIView):
+    model = models.ActivityStream
+    serializer_class = serializers.ActivityStreamSerializer
+    parent_model = models.ProjectEnvironment
+    relationship = 'activitystream_set'
+    search_fields = ('changes',)
+    resource_purpose = 'activity stream for a project environment'
 
 
 class ProjectUpdateList(ListAPIView):
@@ -4127,6 +4179,7 @@ class JobCreateSchedule(RetrieveAPIView):
             survey_passwords=config.survey_passwords,
             inventory=config.inventory,
             execution_environment=config.execution_environment,
+            project_environment=config.project_environment,
             char_prompts=config.char_prompts,
             credentials=set(config.credentials.all()),
             labels=set(config.labels.all()),

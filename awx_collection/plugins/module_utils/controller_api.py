@@ -540,6 +540,19 @@ class ControllerAPIModule(ControllerModule):
     def resolve_name_to_id(self, endpoint, name_or_id):
         return self.get_exactly_one(endpoint, name_or_id)['id']
 
+    def resolve_project_environment(self, name_or_id, unified_job_template):
+        """
+        Return the ID of an environment of the project that the job template uses,
+        because the names of the environments are only unique in a project.
+        An empty name returns None, which removes the environment.
+        """
+        if name_or_id == '':
+            return None
+        project_id = (unified_job_template or {}).get('project')
+        if not project_id:
+            self.fail_json(msg="project_environment '{0}' was specified but there is no job template with a project to look it up".format(name_or_id))
+        return self.get_exactly_one('project_environments', name_or_id, data={'project': project_id})['id']
+
     def is_retryable(self, status_code, method, endpoint):
         """
         Determine whether a failed request is safe to retry.

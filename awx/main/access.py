@@ -57,6 +57,7 @@ from awx.main.models import (
     NotificationTemplate,
     Organization,
     Project,
+    ProjectEnvironment,
     ProjectUpdate,
     ProjectUpdateEvent,
     ReceptorAddress,
@@ -1398,6 +1399,37 @@ class ProjectAccess(NotificationAttachMixin, BaseAccess):
         return self.can_change(obj, None)
 
 
+class ProjectEnvironmentAccess(BaseAccess):
+    """
+    I can see project environments when:
+     - I can see the project.
+     - I can execute a job template of the project that prompts for the environment,
+       otherwise there would be no way to know what can be provided on launch.
+    I can create/change/delete project environments when:
+     - I am an admin of the project.
+    """
+
+    model = ProjectEnvironment
+    select_related = ('created_by', 'modified_by', 'project')
+
+    def filtered_queryset(self):
+        promptable_jts = JobTemplate.access_qs(self.user, 'execute').filter(ask_project_environment_on_launch=True, project__isnull=False)
+        return self.model.objects.filter(Q(project__in=Project.access_ids_qs(self.user, 'view')) | Q(project__in=promptable_jts.values('project')))
+
+    @check_superuser
+    def can_add(self, data):
+        if not data:  # So the browseable API will work
+            return Project.access_qs(self.user, 'change').exists()
+        return self.check_related('project', Project, data, mandatory=True)
+
+    @check_superuser
+    def can_change(self, obj, data):
+        return self.user in obj.project.admin_role and self.check_related('project', Project, data, obj=obj)
+
+    def can_delete(self, obj):
+        return self.can_change(obj, None)
+
+
 class ProjectUpdateAccess(BaseAccess):
     """
     I can see project updates when I can see the project.
@@ -1452,6 +1484,7 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
         'modified_by',
         'inventory',
         'project',
+        'project_environment',
         'organization',
         'next_schedule',
     )
@@ -1669,6 +1702,7 @@ class JobAccess(BaseAccess):
         'job_template',
         'inventory',
         'project',
+        'project_environment',
         'project_update',
     )
     prefetch_related = (
@@ -2765,8 +2799,10 @@ class ActivityStreamAccess(BaseAccess):
 
         project_set = Project.access_ids_qs(self.user, 'view')
         if project_set.exists():
-            q |= Q(pk__in=AS.project.through.objects.filter(project__in=project_set).values('activitystream_id')) | Q(
-                pk__in=AS.project_update.through.objects.filter(projectupdate__project__in=project_set).values('activitystream_id')
+            q |= (
+                Q(pk__in=AS.project.through.objects.filter(project__in=project_set).values('activitystream_id'))
+                | Q(pk__in=AS.project_update.through.objects.filter(projectupdate__project__in=project_set).values('activitystream_id'))
+                | Q(pk__in=AS.project_environment.through.objects.filter(projectenvironment__project__in=project_set).values('activitystream_id'))
             )
 
         jt_set = JobTemplate.access_ids_qs(self.user, 'view')

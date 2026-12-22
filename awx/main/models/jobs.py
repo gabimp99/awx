@@ -103,6 +103,15 @@ class JobOptions(BaseModel):
         blank=True,
         help_text=_('Branch to use in job run. Project default used if blank. Only allowed if project allow_override field is set to true.'),
     )
+    project_environment = models.ForeignKey(
+        'ProjectEnvironment',
+        related_name='%(class)ss',
+        blank=True,
+        null=True,
+        default=None,
+        on_delete=models.SET_NULL,
+        help_text=_('Environment of the project that determines the branch, tag or commit to use in job run.'),
+    )
     forks = models.PositiveIntegerField(
         blank=True,
         default=0,
@@ -236,6 +245,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         blank=True,
         default=False,
     )
+    ask_project_environment_on_launch = AskForField(
+        blank=True,
+        default=False,
+    )
     ask_forks_on_launch = AskForField(
         blank=True,
         default=False,
@@ -353,6 +366,24 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 update_fields.append('organization_id')
         return super(JobTemplate, self).save(*args, **kwargs)
 
+    def _get_project_environment_fields(self, prompts, slice_event):
+        """
+        Given the accepted prompts, return the job fields that follow from the
+        environment to use, which is, in order of precedence:
+         - the environment provided on launch
+         - none, if a branch is provided on launch
+         - the environment of the job template
+        """
+        environment = prompts.get('project_environment')
+        if environment is None and not prompts.get('scm_branch'):
+            environment = self.project_environment
+        fields = {'project_environment': environment}
+        if environment and not slice_event:
+            # Save the branch in the job so that it always tells what was ran.
+            # In a sliced job this is done for each one of the slices.
+            fields['scm_branch'] = environment.scm_branch
+        return fields
+
     def create_unified_job(self, **kwargs):
         prevent_slicing = kwargs.pop('_prevent_slicing', False)
         slice_ct = self.get_effective_slice_ct(kwargs)
@@ -372,6 +403,8 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         elif prevent_slicing:
             kwargs.setdefault('_eager_fields', {})
             kwargs['_eager_fields'].setdefault('job_slice_count', 1)
+        # Applied as eager fields so that they are not mistaken for prompts provided by the user
+        kwargs['_eager_fields'] = {**(kwargs.get('_eager_fields') or {}), **self._get_project_environment_fields(kwargs, slice_event)}
         job = super(JobTemplate, self).create_unified_job(**kwargs)
         if slice_event:
             for idx in range(slice_ct):
@@ -463,9 +496,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 # no-op case: Fields the same as template's value
                 # counted as neither accepted or ignored
                 continue
-            elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch:
+            elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch and not self.project_environment_id:
                 # special case of "not provided" for branches
                 # job template does not provide branch, runs with default branch
+                # if job template has an environment, then this is a real override of its branch
                 continue
             elif getattr(self, ask_field_name):
                 # Special case where prompts can be rejected based on project setting
@@ -478,6 +512,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                         rejected_data[field_name] = new_value
                         errors_dict[field_name] = _('Project does not allow override of branch.')
                         continue
+                elif field_name == 'project_environment' and new_value.project_id != self.project_id:
+                    rejected_data[field_name] = new_value
+                    errors_dict[field_name] = _('Environment does not belong to the project of this job template.')
+                    continue
                 elif field_name == 'job_slice_count' and (new_value > 1) and (self.get_effective_slice_ct(kwargs) <= 1):
                     rejected_data[field_name] = new_value
                     errors_dict[field_name] = _('Job inventory does not have enough hosts for slicing')
@@ -491,6 +529,11 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 # behavior of putting them in ignored_fields and launching anyway
                 if 'prompts' not in exclude_errors:
                     errors_dict[field_name] = _('Field is not configured to prompt on launch.')
+
+        # Looks at the provided environment, because the one of the job template is a no-op that is not in prompted_data
+        if kwargs.get('project_environment') and 'project_environment' not in rejected_data and prompted_data.get('scm_branch'):
+            rejected_data['scm_branch'] = prompted_data.pop('scm_branch')
+            errors_dict['scm_branch'] = _('Branch and project environment can not be used at the same time.')
 
         if 'prompts' not in exclude_errors and (not getattr(self, 'ask_credential_on_launch', False)) and self.passwords_needed_to_start:
             errors_dict['passwords_needed_to_start'] = _('Saved launch configurations cannot provide passwords needed to start.')
@@ -900,6 +943,15 @@ class LaunchTimeConfigBase(BaseModel):
         default=None,
         on_delete=models.SET_NULL,
         help_text=_('Inventory applied as a prompt, assuming job template prompts for inventory'),
+    )
+    project_environment = models.ForeignKey(
+        'ProjectEnvironment',
+        related_name='%(class)ss',
+        blank=True,
+        null=True,
+        default=None,
+        on_delete=models.SET_NULL,
+        help_text=_('Project environment applied as a prompt, assuming job template prompts for project environment'),
     )
     # All standard fields are stored in this dictionary field
     # This is a solution to the nullable CharField problem, specific to prompting

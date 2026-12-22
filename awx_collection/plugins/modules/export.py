@@ -76,6 +76,11 @@ options:
         - project names, IDs, or named URLs to export
       type: list
       elements: str
+    project_environments:
+      description:
+        - project environment names or IDs to export
+      type: list
+      elements: str
     job_templates:
       description:
         - job template names, IDs, or named URLs to export

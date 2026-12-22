@@ -2,7 +2,7 @@ from contextlib import suppress
 import json
 
 from awxkit.utils import filter_by_class, not_provided, random_title, update_payload, set_payload_foreign_key_args, PseudoNamespace
-from awxkit.api.pages import Credential, Inventory, Project, UnifiedJobTemplate
+from awxkit.api.pages import Credential, Inventory, Project, ProjectEnvironment, UnifiedJobTemplate
 from awxkit.api.mixins import HasCreate, HasInstanceGroups, HasNotifications, HasSurvey, HasCopy, DSAdapter
 from awxkit.api.resources import resources
 import awxkit.exceptions as exc
@@ -11,7 +11,7 @@ from . import page
 
 
 class JobTemplate(HasCopy, HasCreate, HasInstanceGroups, HasNotifications, HasSurvey, UnifiedJobTemplate):
-    optional_dependencies = [Inventory, Credential, Project]
+    optional_dependencies = [Inventory, Credential, Project, ProjectEnvironment]
     NATURAL_KEY = ('organization', 'name')
 
     def launch(self, payload={}):
@@ -54,6 +54,7 @@ class JobTemplate(HasCopy, HasCreate, HasInstanceGroups, HasNotifications, HasSu
             'ask_variables_on_launch',
             'ask_verbosity_on_launch',
             'ask_execution_environment_on_launch',
+            'ask_project_environment_on_launch',
             'ask_labels_on_launch',
             'ask_forks_on_launch',
             'ask_job_slice_count_on_launch',
@@ -92,7 +93,9 @@ class JobTemplate(HasCopy, HasCreate, HasInstanceGroups, HasNotifications, HasSu
         if kwargs.get('project'):
             payload.update(project=kwargs.get('project').id, playbook=playbook)
 
-        payload = set_payload_foreign_key_args(payload, ('inventory', 'credential', 'webhook_credential', 'execution_environment'), kwargs)
+        payload = set_payload_foreign_key_args(
+            payload, ('inventory', 'credential', 'webhook_credential', 'execution_environment', 'project_environment'), kwargs
+        )
 
         return payload
 

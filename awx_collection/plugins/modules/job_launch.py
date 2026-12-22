@@ -68,6 +68,11 @@ options:
         - A specific of the SCM project to run the template on.
         - This is only applicable if your project allows for branch override.
       type: str
+    project_environment:
+      description:
+        - Name or ID of the environment of the project to run the template on, only used if prompt for project environment is set.
+        - Can not be used at the same time as C(scm_branch).
+      type: str
     skip_tags:
       description:
         - Specific tags to skip from the playbook.
@@ -147,6 +152,11 @@ EXAMPLES = '''
       var3: "My Third Variable"
     job_type: run
 
+- name: Launch a job template on one of the environments of its project
+  job_launch:
+    job_template: "Deploy"
+    project_environment: "Production"
+
 - name: Launch a job with inventory and credential
   job_launch:
     job_template: "My Job Template"
@@ -190,6 +200,7 @@ def main():
         tags=dict(type='list', elements='str'),
         extra_vars=dict(type='dict'),
         scm_branch=dict(),
+        project_environment=dict(),
         skip_tags=dict(type='list', elements='str'),
         verbosity=dict(type='int', choices=[0, 1, 2, 3, 4, 5]),
         diff_mode=dict(type='bool'),
@@ -288,6 +299,7 @@ def main():
     # Therefore, we will test to see if anything is set which is not prompt on launch and fail.
     check_vars_to_prompts = {
         'scm_branch': 'ask_scm_branch_on_launch',
+        'project_environment': 'ask_project_environment_on_launch',
         'diff_mode': 'ask_diff_mode_on_launch',
         'limit': 'ask_limit_on_launch',
         'tags': 'ask_tags_on_launch',
@@ -307,6 +319,10 @@ def main():
         param_errors.append("The field extra_vars was specified but the job template does not allow for it to be overridden")
     if len(param_errors) > 0:
         module.fail_json(msg="Parameters specified which can not be passed into job template, see errors for details", **{'errors': param_errors})
+
+    project_environment = module.params.get('project_environment')
+    if project_environment:
+        post_data['project_environment'] = module.resolve_project_environment(project_environment, job_template)
 
     # Launch the job
     results = module.post_endpoint(job_template['related']['launch'], **{'data': post_data})

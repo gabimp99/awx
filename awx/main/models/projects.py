@@ -255,7 +255,7 @@ class Project(UnifiedJobTemplate, ProjectOptions, CustomVirtualEnvMixin, Related
     """
 
     SOFT_UNIQUE_TOGETHER = [('polymorphic_ctype', 'name', 'organization')]
-    FIELDS_TO_PRESERVE_AT_COPY = ['labels', 'instance_groups', 'credentials']
+    FIELDS_TO_PRESERVE_AT_COPY = ['labels', 'instance_groups', 'credentials', 'environments']
     FIELDS_TO_DISCARD_AT_COPY = ['local_path']
     FIELDS_TRIGGER_UPDATE = frozenset(['scm_url', 'scm_branch', 'scm_type', 'scm_refspec'])
 

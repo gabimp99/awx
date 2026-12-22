@@ -167,6 +167,7 @@ class TestWorkflowJobCreate:
             workflow_job=workflow_job_unit,
             identifier=mocker.ANY,
             execution_environment=None,
+            project_environment=None,
         )
 
     def test_create_with_prompts(self, wfjt_node_with_prompts, workflow_job_unit, credential, mocker):
@@ -183,6 +184,7 @@ class TestWorkflowJobCreate:
             workflow_job=workflow_job_unit,
             identifier=mocker.ANY,
             execution_environment=None,
+            project_environment=None,
         )
 
 

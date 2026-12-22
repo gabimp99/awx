@@ -152,6 +152,10 @@ options:
       description:
         - Prompt user for (scm branch) on launch.
       type: bool
+    ask_project_environment_on_launch:
+      description:
+        - Prompt user for one of the environments of the project on launch.
+      type: bool
     ask_diff_mode_on_launch:
       description:
         - Prompt user to enable diff mode (show changes) to files when supported by modules.
@@ -285,6 +289,11 @@ options:
       description:
         - Branch to use in job run. Project default used if blank. Only allowed if project allow_override field is set to true.
       type: str
+    project_environment:
+      description:
+        - Name or ID of the environment of the project that determines the branch, tag or commit to use in job run.
+        - Can not be used at the same time as C(scm_branch). Set it to an empty string to remove the environment.
+      type: str
     labels:
       description:
         - The labels applied to this job template
@@ -342,6 +351,16 @@ EXAMPLES = '''
     controller_config_file: "~/tower_cli.cfg"
     survey_enabled: true
     survey_spec: "{{ lookup('file', 'my_survey.json') }}"
+
+- name: Create a job template that runs in staging unless another environment is chosen on launch
+  job_template:
+    name: "Deploy"
+    job_type: "run"
+    inventory: "Local"
+    project: "Demo"
+    playbook: "deploy.yml"
+    project_environment: "Staging"
+    ask_project_environment_on_launch: true
 
 - name: Add start notification to Job Template
   job_template:
@@ -436,6 +455,8 @@ def main():
         allow_simultaneous=dict(type='bool', aliases=['concurrent_jobs_enabled']),
         scm_branch=dict(),
         ask_scm_branch_on_launch=dict(type='bool'),
+        project_environment=dict(),
+        ask_project_environment_on_launch=dict(type='bool'),
         job_slice_count=dict(type='int'),
         webhook_service=dict(choices=['github', 'gitlab', 'bitbucket_dc', '']),
         webhook_credential=dict(),
@@ -520,6 +541,7 @@ def main():
         'use_fact_cache',
         'host_config_key',
         'ask_scm_branch_on_launch',
+        'ask_project_environment_on_launch',
         'ask_diff_mode_on_launch',
         'ask_variables_on_launch',
         'ask_limit_on_launch',
@@ -576,6 +598,10 @@ def main():
             new_fields['project'] = project_data['id']
         else:
             new_fields['project'] = module.resolve_name_to_id('projects', project)
+    project_environment = module.params.get('project_environment')
+    if project_environment is not None:
+        # The environment is from the new project, or else from the one that the job template already has
+        new_fields['project_environment'] = module.resolve_project_environment(project_environment, new_fields if project is not None else existing_item)
     if webhook_credential is not None:
         new_fields['webhook_credential'] = module.resolve_name_to_id('credentials', webhook_credential)
 

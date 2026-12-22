@@ -1656,8 +1656,8 @@ class RunProjectUpdate(BaseTask):
         # apply custom refspec from user for PR refs and the like
         if project_update.scm_refspec:
             extra_vars['scm_refspec'] = project_update.scm_refspec
-        elif project_update.project.allow_override:
-            # If branch is override-able, do extra fetch for all branches
+        elif project_update.project.allow_override or project_update.project.environments.exists():
+            # If jobs can use branches other than the default, do extra fetch for all branches
             extra_vars['scm_refspec'] = '+refs/heads/*:refs/remotes/origin/*'
 
         if project_update.scm_type == 'archive':

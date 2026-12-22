@@ -1,0 +1,11 @@
+---
+title: Project environments
+type:
+  - added
+breaking: false
+summary: >-
+  Added environments to git and svn projects, which give a name to a branch, tag or commit
+  (/api/v2/project_environments/ and /api/v2/projects/{id}/environments/). Job templates have the
+  new fields project_environment and ask_project_environment_on_launch, so that a single job
+  template can run on any of the environments of its project. The environment can also be
+  provided on launch, in schedules, in workflow nodes and in bulk job launch.

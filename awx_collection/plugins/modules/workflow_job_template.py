@@ -247,6 +247,15 @@ options:
                 - Name of Execution Environment to be applied to job as launch-time prompts.
                 - Uniqueness is not handled rigorously.
               type: str
+        project_environment:
+          description:
+            - Environment of the project applied as a prompt, if job template prompts for project environment
+          type: dict
+          suboptions:
+            name:
+              description:
+                - Name or ID of the environment, which has to belong to the project of the job template.
+              type: str
         diff_mode:
           description:
             - Run diff mode, applied as a prompt, if job template prompts for diff mode
@@ -656,6 +665,9 @@ def create_workflow_nodes(module, response, workflow_nodes, workflow_id):
                 workflow_node_fields['execution_environment'] = module.get_one(
                     'execution_environments', name_or_id=workflow_node['execution_environment']['name']
                 )['id']
+
+        if workflow_node.get('project_environment'):
+            workflow_node_fields['project_environment'] = module.resolve_project_environment(workflow_node['project_environment']['name'], unified_job_template)
 
         # Two lookup methods are used based on a fix added in 21.11.0, and the awx export model
         if 'inventory' in workflow_node:

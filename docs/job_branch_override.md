@@ -10,6 +10,9 @@ delegate that ability to users executing the Job Template
 (requiring only Job Template `execute_role`) by enabling
 `ask_scm_branch_on_launch` on the Job Template.
 
+To let users choose only from a list of branches, see
+[project environments](./project_environments.md).
+
 ### Source Tree Copy Behavior
 
 _Background:_ Every job run has its own private data directory.

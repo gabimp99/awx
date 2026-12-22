@@ -18,6 +18,7 @@ ASSETS = set([
     "credentials",
     "notification_templates",
     "projects",
+    "project_environments",
     "inventory",
     "inventory_sources",
     "job_templates",

@@ -40,6 +40,10 @@ options:
           description:
             - Execution environment ID applied as a prompt, if job template prompts for execution environments
           type: int
+        project_environment:
+          description:
+            - Project environment ID applied as a prompt, if job template prompts for project environment
+          type: int
         instance_groups:
           description:
             - Instance group IDs applied as a prompt, if job template prompts for instance groups
