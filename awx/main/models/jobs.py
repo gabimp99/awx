@@ -2,6 +2,7 @@
 # All Rights Reserved.
 
 # Python
+import json
 import logging
 import time
 from urllib.parse import urljoin
@@ -319,7 +320,8 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         Fields needed to start, which cannot be given on launch, invalid state.
         """
         validation_errors = {}
-        if self.inventory is None and not self.ask_inventory_on_launch:
+        # The inventory could also come from the environment that is provided on launch
+        if self.get_default_inventory() is None and not (self.ask_inventory_on_launch or self.ask_project_environment_on_launch):
             validation_errors['inventory'] = [
                 _("Job Template must provide 'inventory' or allow prompting for it."),
             ]
@@ -345,7 +347,7 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         return self.create_unified_job(**kwargs)
 
     def get_effective_slice_ct(self, kwargs):
-        actual_inventory = self.inventory
+        actual_inventory = self.get_default_inventory(kwargs)
         if self.ask_inventory_on_launch and 'inventory' in kwargs:
             actual_inventory = kwargs['inventory']
         actual_slice_count = self.job_slice_count
@@ -366,23 +368,67 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 update_fields.append('organization_id')
         return super(JobTemplate, self).save(*args, **kwargs)
 
+    def get_launch_environment(self, prompts=None):
+        """
+        Environment to use given the prompts, or None.
+        """
+        return (prompts or {}).get('project_environment') or self.project_environment
+
+    def get_default_inventory(self, prompts=None):
+        """
+        Inventory to use if none is provided on launch.
+        """
+        environment = self.get_launch_environment(prompts)
+        if environment and environment.inventory_id:
+            return environment.inventory
+        return self.inventory
+
+    def get_default_credentials(self, prompts=None):
+        """
+        Credentials to use if none are provided on launch. The ones of the
+        environment replace the ones of the job template of the same type.
+        """
+        credentials = list(self.credentials.all())
+        environment = self.get_launch_environment(prompts)
+        if environment:
+            Credential = self._meta.get_field('credentials').related_model
+            credentials = list({**Credential.unique_dict(credentials), **Credential.unique_dict(environment.credentials.all())}.values())
+        return credentials
+
+    def get_default_extra_vars(self, prompts=None):
+        """
+        Dictionary of variables to use, before the ones provided on launch.
+        """
+        environment = self.get_launch_environment(prompts)
+        return {**self.extra_vars_dict, **(environment.extra_vars_dict if environment else {})}
+
     def _get_project_environment_fields(self, prompts, slice_event):
         """
-        Given the accepted prompts, return the job fields that follow from the
-        environment to use, which is, in order of precedence:
-         - the environment provided on launch
-         - none, if a branch is provided on launch
-         - the environment of the job template
+        Given the accepted prompts, return the job fields that follow from the environment to use.
         """
-        environment = prompts.get('project_environment')
-        if environment is None and not prompts.get('scm_branch'):
-            environment = self.project_environment
+        environment = self.get_launch_environment(prompts)
         fields = {'project_environment': environment}
-        if environment and not slice_event:
+        if environment is None:
+            return fields
+        if environment.inventory_id and not prompts.get('inventory'):
+            fields['inventory'] = environment.inventory
+        if environment.extra_vars_dict:
+            # The variables provided on launch are added later on top of these
+            fields['extra_vars'] = json.dumps(self.get_default_extra_vars(prompts))
+        if not prompts.get('scm_branch'):
             # Save the branch in the job so that it always tells what was ran.
-            # In a sliced job this is done for each one of the slices.
-            fields['scm_branch'] = environment.scm_branch
+            # In a sliced job this is done for each one of the slices, and a
+            # branch in the workflow job would be a prompt for them.
+            fields['scm_branch'] = None if slice_event else environment.scm_branch
         return fields
+
+    def _passwords_needed(self, prompts=None):
+        # Unsaved objects can not have credentials
+        return [password for cred in self.get_default_credentials(prompts) for password in cred.passwords_needed] if self.pk else []
+
+    @property
+    def passwords_needed_to_start(self):
+        return self._passwords_needed()
 
     def create_unified_job(self, **kwargs):
         prevent_slicing = kwargs.pop('_prevent_slicing', False)
@@ -472,6 +518,14 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         if rejected_vars:
             rejected_data['extra_vars'] = rejected_vars
 
+        # What the environment provides is the default value of the other prompts,
+        # as long as the environment itself is something that can be accepted
+        environment = kwargs.get('project_environment')
+        if environment and not (self.ask_project_environment_on_launch and environment.project_id == self.project_id):
+            environment = None
+        environment_prompt = {'project_environment': environment}
+        environment = self.get_launch_environment(environment_prompt)
+
         # Handle all the other fields that follow the simple prompting rule
         for field_name, ask_field_name in self.get_ask_mapping().items():
             if field_name not in kwargs or field_name == 'extra_vars' or kwargs[field_name] is None:
@@ -479,6 +533,12 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
 
             new_value = kwargs[field_name]
             old_value = getattr(self, field_name)
+            if field_name == 'inventory':
+                old_value = self.get_default_inventory(environment_prompt)
+            elif field_name == 'scm_branch' and environment:
+                if new_value in ('', self.scm_branch):
+                    continue  # not an override, the environment replaces the branch of the job template
+                old_value = environment.scm_branch
 
             field = self._meta.get_field(field_name)
             if isinstance(field, models.ManyToManyField):
@@ -487,7 +547,7 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                     old_value = old_value.all()
                 elif field_name == 'credentials':
                     # Credentials have a weird pattern because of how they are layered
-                    old_value = set(old_value.all())
+                    old_value = set(self.get_default_credentials(environment_prompt))
                     new_value = set(kwargs[field_name]) - old_value
                     if not new_value:
                         continue
@@ -496,10 +556,9 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 # no-op case: Fields the same as template's value
                 # counted as neither accepted or ignored
                 continue
-            elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch and not self.project_environment_id:
+            elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch:
                 # special case of "not provided" for branches
                 # job template does not provide branch, runs with default branch
-                # if job template has an environment, then this is a real override of its branch
                 continue
             elif getattr(self, ask_field_name):
                 # Special case where prompts can be rejected based on project setting
@@ -530,19 +589,19 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 if 'prompts' not in exclude_errors:
                     errors_dict[field_name] = _('Field is not configured to prompt on launch.')
 
-        # Looks at the provided environment, because the one of the job template is a no-op that is not in prompted_data
-        if kwargs.get('project_environment') and 'project_environment' not in rejected_data and prompted_data.get('scm_branch'):
-            rejected_data['scm_branch'] = prompted_data.pop('scm_branch')
-            errors_dict['scm_branch'] = _('Branch and project environment can not be used at the same time.')
+        if environment and environment.missing_resources:
+            errors_dict['project_environment'] = _('The inventory or a credential of environment {} was deleted. Edit the environment before using it.').format(
+                environment.name
+            )
 
-        if 'prompts' not in exclude_errors and (not getattr(self, 'ask_credential_on_launch', False)) and self.passwords_needed_to_start:
+        if 'prompts' not in exclude_errors and (not getattr(self, 'ask_credential_on_launch', False)) and self._passwords_needed(environment_prompt):
             errors_dict['passwords_needed_to_start'] = _('Saved launch configurations cannot provide passwords needed to start.')
 
         needed = self.resources_needed_to_start
         if needed:
             needed_errors = []
             for resource in needed:
-                if resource in prompted_data:
+                if resource in prompted_data or (resource == 'inventory' and environment and environment.inventory_id):
                     continue
                 needed_errors.append(_("Job Template {} is missing or undefined.").format(resource))
             if needed_errors:

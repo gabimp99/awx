@@ -335,10 +335,6 @@ class WorkflowJobNode(WorkflowNodeBase):
             # NOTE: no special rules for instance_groups, because they do not merge
             # or labels, because they do not propogate WFJT-->node at all
 
-            # A branch from the WFJT, if the job template takes it, replaces the environment from the node
-            if wj_prompts_data.get('scm_branch') and getattr(ujt_obj, 'ask_scm_branch_on_launch', False):
-                node_prompts_data.pop('project_environment', None)
-
             # Combine WFJT prompts with node here, WFJT at higher level
             node_prompts_data.update(wj_prompts_data)
             accepted_fields, ignored_fields, errors = ujt_obj._accept_or_ignore_job_kwargs(**node_prompts_data)

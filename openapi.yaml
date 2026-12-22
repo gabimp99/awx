@@ -13773,6 +13773,94 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedActivityStreamList'
           description: ''
+  /api/v2/project_environments/{id}/credentials/:
+    get:
+      operationId: project_environments_credentials_list
+      description: Derived version of SubListCreateAttachDetachAPIView that prohibits
+        creation
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      - in: query
+        name: order
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - in: query
+        name: order_by
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: role_level
+        schema:
+          type: string
+        description: Filter by role level for RBAC
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by object type. Supports comma-separated values for multiple
+          types.
+      tags:
+      - project_environments
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCredentialList'
+          description: ''
+    post:
+      operationId: project_environments_credentials_create
+      description: Derived version of SubListCreateAttachDetachAPIView that prohibits
+        creation
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredentialRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Credential'
+          description: ''
   /api/v2/project_updates/:
     get:
       operationId: project_updates_list
@@ -32983,6 +33071,24 @@ components:
           description: Specific branch, tag or commit of the project to use in this
             environment.
           maxLength: 1024
+        inventory:
+          type: integer
+          nullable: true
+          description: Inventory to use in this environment, instead of the one of
+            the job template.
+        extra_vars:
+          type: string
+          nullable: true
+          default: ''
+          description: Variables to use in this environment. They have precedence
+            over the ones of the job template.
+        missing_resources:
+          type: boolean
+          nullable: true
+          default: false
+          description: Set when the inventory or a credential of the environment is
+            deleted. Jobs can not use the environment until this is set to false,
+            because they would run with the inventory or credentials of the job template.
     PatchedProjectRequest:
       type: object
       properties:
@@ -34583,6 +34689,24 @@ components:
           description: Specific branch, tag or commit of the project to use in this
             environment.
           maxLength: 1024
+        inventory:
+          type: integer
+          nullable: true
+          description: Inventory to use in this environment, instead of the one of
+            the job template.
+        extra_vars:
+          type: string
+          nullable: true
+          default: ''
+          description: Variables to use in this environment. They have precedence
+            over the ones of the job template.
+        missing_resources:
+          type: boolean
+          nullable: true
+          default: false
+          description: Set when the inventory or a credential of the environment is
+            deleted. Jobs can not use the environment until this is set to false,
+            because they would run with the inventory or credentials of the job template.
       required:
       - name
       - project
@@ -34609,6 +34733,24 @@ components:
           description: Specific branch, tag or commit of the project to use in this
             environment.
           maxLength: 1024
+        inventory:
+          type: integer
+          nullable: true
+          description: Inventory to use in this environment, instead of the one of
+            the job template.
+        extra_vars:
+          type: string
+          nullable: true
+          default: ''
+          description: Variables to use in this environment. They have precedence
+            over the ones of the job template.
+        missing_resources:
+          type: boolean
+          nullable: true
+          default: false
+          description: Set when the inventory or a credential of the environment is
+            deleted. Jobs can not use the environment until this is set to false,
+            because they would run with the inventory or credentials of the job template.
       required:
       - name
       - project

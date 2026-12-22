@@ -1631,18 +1631,47 @@ class ProjectSerializer(CleanTextMixin, UnifiedJobTemplateSerializer, ProjectOpt
         return super(ProjectSerializer, self).validate(attrs)
 
 
+def _summarize_launch_credential(cred):
+    """
+    What clients need to know of a default credential to combine it with the ones provided on launch.
+    """
+    cred_dict = dict(id=cred.id, name=cred.name, credential_type=cred.credential_type.pk, passwords_needed=cred.passwords_needed)
+    if cred.credential_type.managed and 'vault_id' in cred.credential_type.defined_fields:
+        cred_dict['vault_id'] = cred.get_input('vault_id', default=None)
+    return cred_dict
+
+
 class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
     show_capabilities = ['edit', 'delete']
 
+    # Can contain Jinja2 syntax, same as in job templates
+    excluded_fields = frozenset({'extra_vars'})
+
     class Meta:
         model = ProjectEnvironment
-        fields = ('*', 'project', 'scm_branch')
+        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources')
 
     def get_related(self, obj):
         res = super(ProjectEnvironmentSerializer, self).get_related(obj)
         res['project'] = self.reverse('api:project_detail', kwargs={'pk': obj.project_id})
+        if obj.inventory_id:
+            res['inventory'] = self.reverse('api:inventory_detail', kwargs={'pk': obj.inventory_id})
+        res['credentials'] = self.reverse('api:project_environment_credentials_list', kwargs={'pk': obj.pk})
         res['activity_stream'] = self.reverse('api:project_environment_activity_stream_list', kwargs={'pk': obj.pk})
         return res
+
+    def get_summary_fields(self, obj):
+        summary_fields = super().get_summary_fields(obj)
+        summary_fields['credentials'] = [_summarize_launch_credential(cred) for cred in obj.credentials.all()] if obj.pk else []
+        return summary_fields
+
+    def validate_extra_vars(self, value):
+        return vars_validate_or_raise(value)
+
+    def validate_inventory(self, value):
+        if value and value.pending_deletion:
+            raise serializers.ValidationError(_('The inventory is being deleted.'))
+        return value
 
     def validate_project(self, value):
         if self.instance and value.pk != self.instance.project_id:
@@ -3706,6 +3735,9 @@ class JobTemplateSerializer(CleanTextMixin, JobTemplateMixin, UnifiedJobTemplate
 
         inventory = get_field_from_model_or_attrs('inventory')
         project = get_field_from_model_or_attrs('project')
+        project_environment = get_field_from_model_or_attrs('project_environment')
+        if project_environment and project_environment.inventory:
+            inventory = project_environment.inventory
 
         if get_field_from_model_or_attrs('host_config_key') and not inventory:
             raise serializers.ValidationError({'host_config_key': _("Cannot enable provisioning callback without an inventory set.")})
@@ -3713,7 +3745,9 @@ class JobTemplateSerializer(CleanTextMixin, JobTemplateMixin, UnifiedJobTemplate
         prompting_error_message = _("You must either set a default value or ask to prompt on launch.")
         if project is None:
             raise serializers.ValidationError({'project': _("Job Templates must have a project assigned.")})
-        elif inventory is None and not get_field_from_model_or_attrs('ask_inventory_on_launch'):
+        elif inventory is None and not (
+            get_field_from_model_or_attrs('ask_inventory_on_launch') or get_field_from_model_or_attrs('ask_project_environment_on_launch')
+        ):
             raise serializers.ValidationError({'inventory': prompting_error_message})
 
         return super(JobTemplateSerializer, self).validate(attrs)
@@ -4511,11 +4545,6 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
             # Only perform validation of prompts if prompts fields are provided
             errors = {}
 
-        # Needs the full state, because each field could be provided in a different request
-        if {'scm_branch', 'project_environment'} & requested_prompt_fields and mock_obj.project_environment and mock_obj.scm_branch:
-            if mock_obj.scm_branch != getattr(ujt, 'scm_branch', None):
-                errors.setdefault('scm_branch', _('Branch and project environment can not be used at the same time.'))
-
         # Remove all unprocessed $encrypted$ strings, indicating default usage
         if 'extra_data' in attrs and password_dict:
             for key, value in attrs['extra_data'].copy().items():
@@ -5013,7 +5042,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
         return False
 
     def get_inventory_needed_to_start(self, obj):
-        return not (obj and obj.inventory)
+        return not (obj and obj.get_default_inventory())
 
     def get_survey_enabled(self, obj):
         if obj:
@@ -5021,24 +5050,26 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
         return False
 
     def get_defaults(self, obj):
+        # What is used if nothing is provided, so it includes what the default environment provides.
+        # The branch is the exception, because it is already in the environment and it is a value of its own.
         defaults_dict = {}
         for field_name in JobTemplate.get_ask_mapping().keys():
             if field_name == 'inventory':
-                defaults_dict[field_name] = dict(name=getattrd(obj, '%s.name' % field_name, None), id=getattrd(obj, '%s.pk' % field_name, None))
+                inventory = obj.get_default_inventory()
+                defaults_dict[field_name] = dict(name=getattr(inventory, 'name', None), id=getattr(inventory, 'pk', None))
+            elif field_name == 'extra_vars' and obj.project_environment and obj.project_environment.extra_vars_dict:
+                defaults_dict[field_name] = json.dumps(obj.get_default_extra_vars())
             elif field_name == 'credentials':
-                for cred in obj.credentials.all():
-                    cred_dict = dict(id=cred.id, name=cred.name, credential_type=cred.credential_type.pk, passwords_needed=cred.passwords_needed)
-                    if cred.credential_type.managed and 'vault_id' in cred.credential_type.defined_fields:
-                        cred_dict['vault_id'] = cred.get_input('vault_id', default=None)
-                    defaults_dict.setdefault(field_name, []).append(cred_dict)
+                for cred in obj.get_default_credentials():
+                    defaults_dict.setdefault(field_name, []).append(_summarize_launch_credential(cred))
             elif field_name == 'execution_environment':
                 if obj.execution_environment_id:
                     defaults_dict[field_name] = {'id': obj.execution_environment.id, 'name': obj.execution_environment.name}
                 else:
                     defaults_dict[field_name] = {}
             elif field_name == 'project_environment':
-                if obj.project_environment_id:
-                    env = obj.project_environment
+                env = self.context.get('template_environment', obj.project_environment)
+                if env:
                     defaults_dict[field_name] = {'id': env.id, 'name': env.name, 'scm_branch': env.scm_branch}
                 else:
                     defaults_dict[field_name] = {}
@@ -5073,7 +5104,9 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
                 errors['playbook'] = failure_reason
 
         # cannot run a playbook without an inventory
-        if template.inventory and template.inventory.pending_deletion is True:
+        environment_prompt = {'project_environment': accepted.get('project_environment')}
+        default_inventory = template.get_default_inventory(environment_prompt)
+        if default_inventory and default_inventory.pending_deletion is True:
             errors['inventory'] = _("The inventory associated with this Job Template is being deleted.")
         elif 'inventory' in accepted and accepted['inventory'].pending_deletion:
             errors['inventory'] = _("The provided inventory is being deleted.")
@@ -5089,7 +5122,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             distinct_cred_kinds.append(cred.unique_hash())
 
         # Prohibit removing credentials from the JT list (unsupported for now)
-        template_credentials = template.credentials.all()
+        template_credentials = template.get_default_credentials(environment_prompt)
         if 'credentials' in attrs:
             removed_creds = set(template_credentials) - set(attrs['credentials'])
             provided_mapping = Credential.unique_dict(attrs['credentials'])
@@ -5105,7 +5138,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
         # verify that credentials (either provided or existing) don't
         # require launch-time passwords that have not been provided
         if 'credentials' in accepted:
-            launch_credentials = Credential.unique_dict(list(template_credentials.all()) + list(accepted['credentials'])).values()
+            launch_credentials = Credential.unique_dict(template_credentials + list(accepted['credentials'])).values()
         else:
             launch_credentials = template_credentials
         passwords = attrs.get('credential_passwords', {})  # get from original attrs
@@ -5378,6 +5411,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
         self.check_list_permission(ProjectEnvironment, requested_use_project_environments)
 
         jobs_object = self.get_objectified_jobs(attrs, key_to_obj_map)
+        self.check_project_environments_permission(jobs_object)
 
         attrs['jobs'] = jobs_object
         if 'extra_vars' in attrs:
@@ -5385,6 +5419,18 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
             attrs['extra_vars'] = json.dumps(extra_vars_dict)
         attrs = super().validate(attrs)
         return attrs
+
+    def check_project_environments_permission(self, jobs):
+        """
+        Environments give access to an inventory and credentials that also need use permission.
+        """
+        user = self.context['request'].user
+        requested = {(job['project_environment'], job['unified_job_template']) for job in jobs if job.get('project_environment')}
+        not_allowed = {environment.id for environment, template in requested if not user.can_access(ProjectEnvironment, 'use', environment, template)}
+        if not_allowed:
+            raise serializers.ValidationError(
+                _("You don't have use permission on the inventory and credentials of Project Environments {not_allowed}").format(not_allowed=not_allowed)
+            )
 
     def check_list_permission(self, model, id_list, action=None):
         if not id_list:
@@ -5954,10 +6000,10 @@ class ScheduleSerializer(PromptFieldCleanTextMixin, LaunchConfigurationBaseSeria
         if 'inventory' in summary_fields:
             return summary_fields
 
-        inventory = None
-        if ujt and getattr(ujt, 'inventory', None):
-            inventory = ujt.inventory
-        else:
+        # The inventory of the project environment replaces the one of the job template
+        project_environment = obj.project_environment or getattr(ujt, 'project_environment', None)
+        inventory = getattr(project_environment, 'inventory', None) or getattr(ujt, 'inventory', None)
+        if not inventory:
             return summary_fields
 
         summary_fields['inventory'] = dict()

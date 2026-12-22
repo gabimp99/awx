@@ -29,6 +29,12 @@ The response will include the following fields:
 * `inventory_needed_to_start`: Flag indicating the presence of an inventory
   associated with the job template.  If not then one should be supplied when
   launching the job (boolean, read-only)
+* `defaults`: Values used for the fields that are not provided on launch. The
+  inventory, credentials and extra_vars include what the environment of the
+  job_template provides (object, read-only)
+
+Add `?project_environment=<id>` to get the values that are used if that
+environment is provided on launch.
 {% endifmeth %}
 {% ifmeth POST %}Make a POST request to this resource to launch the job_template. If any
 passwords, inventory, or extra variables (extra_vars) are required, they must

@@ -107,6 +107,7 @@ def test_pre_post_run_hook_facts(mock_create_partition, mock_facts_settings, pri
         project=proj,
         organization=org,
         job_slice_number=1,
+        project_environment=None,
         job_slice_count=1,
         inventory=inventory,
         inventory_id=inventory.pk,
@@ -181,6 +182,7 @@ def test_pre_post_run_hook_facts_deleted_sliced(
     job.project = proj
     job.organization = org
     job.job_slice_number = 1
+    job.project_environment = None
     job.job_slice_count = 3
     job.execution_environment = execution_environment
     job.inventory = mock_inventory

@@ -1407,6 +1407,9 @@ class RunJob(SourceControlMixin, BaseTask):
         safe_dict = {}
         if job.job_template and settings.ALLOW_JINJA_IN_EXTRA_VARS == 'template':
             safe_dict = job.job_template.extra_vars_dict
+            if job.project_environment:
+                # Same as above, because project admins already control the content of the playbooks
+                safe_dict.update(job.project_environment.extra_vars_dict)
 
         return self._write_extra_vars_file(private_data_dir, extra_vars, safe_dict)
 
@@ -1439,6 +1442,11 @@ class RunJob(SourceControlMixin, BaseTask):
             raise RuntimeError(error)
         elif job.project is None:
             error = _('Job could not start because it does not have a valid project.')
+            self.update_model(job.pk, status='failed', job_explanation=error)
+            raise RuntimeError(error)
+        elif job.project_environment and job.project_environment.missing_resources:
+            # Launching manually already gives an error, this is for schedules, workflows, callbacks and webhooks
+            error = _('Job could not start because the inventory or a credential of its project environment was deleted.')
             self.update_model(job.pk, status='failed', job_explanation=error)
             raise RuntimeError(error)
         elif job.execution_environment is None:

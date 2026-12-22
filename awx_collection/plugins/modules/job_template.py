@@ -291,7 +291,7 @@ options:
       type: str
     project_environment:
       description:
-        - Name or ID of the environment of the project that determines the branch, tag or commit to use in job run.
+        - Name or ID of the environment of the project that determines the branch, tag or commit to use in job run, and optionally the inventory, credentials and variables.
         - Can not be used at the same time as C(scm_branch). Set it to an empty string to remove the environment.
       type: str
     labels:

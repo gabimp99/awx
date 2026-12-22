@@ -286,10 +286,12 @@ class TestBranchPrompt:
         env_jt.save()
 
     @pytest.mark.parametrize('branch', ['foo', 'main'])
-    def test_overrides_default_environment(self, env_jt, admin_user, launch, branch):
+    def test_overrides_only_the_branch(self, env_jt, production, staging, admin_user, launch, branch):
         """Applies to the default branch of the project as well, which is not what would run otherwise"""
         r = launch(env_jt, admin_user, {'scm_branch': branch})
-        assert (r.data['project_environment'], r.data['scm_branch']) == (None, branch)
+        assert (r.data['project_environment'], r.data['scm_branch']) == (production.pk, branch)
+        r = launch(env_jt, admin_user, {'scm_branch': branch, 'project_environment': staging.pk})
+        assert (r.data['project_environment'], r.data['scm_branch']) == (staging.pk, branch)
 
     def test_blank_branch(self, env_jt, production, staging, admin_user, launch):
         """The UI sends every prompt, also the ones that were left blank"""
@@ -298,7 +300,9 @@ class TestBranchPrompt:
         r = launch(env_jt, admin_user, {'scm_branch': '', 'project_environment': staging.pk})
         assert (r.data['project_environment'], r.data['scm_branch']) == (staging.pk, 'develop')
 
-    def test_both(self, env_jt, staging, admin_user, launch):
+    def test_branch_needs_allow_override(self, env_jt, project, staging, admin_user, launch):
+        project.allow_override = False
+        project.save()
         assert 'scm_branch' in launch(env_jt, admin_user, {'scm_branch': 'foo', 'project_environment': staging.pk}, expect=400).data
 
     def test_environment_replaces_branch_of_job_template(self, env_jt, staging, admin_user, launch):
@@ -308,19 +312,20 @@ class TestBranchPrompt:
         r = launch(env_jt, admin_user, {'scm_branch': 'foo', 'project_environment': staging.pk})
         assert r.data['scm_branch'] == 'develop'
 
-    def test_workflow_branch_replaces_environment_of_node(self, env_jt, staging):
+    def test_workflow_branch_replaces_branch_of_node(self, env_jt, staging):
         wfj = WorkflowJob.objects.create(name='wf', char_prompts={'scm_branch': 'foo'})
         node = WorkflowJobNode.objects.create(workflow_job=wfj, unified_job_template=env_jt, project_environment=staging)
         job = env_jt.create_unified_job(**node.get_job_kwargs())
-        assert (job.project_environment, job.scm_branch) == (None, 'foo')
+        assert (job.project_environment, job.scm_branch) == (staging, 'foo')
 
     def test_saved_prompts(self, post, patch, env_jt, staging, admin_user):
         url = reverse('api:job_template_schedules_list', kwargs={'pk': env_jt.pk})
-        post(url, {'name': 'a', 'rrule': RRULE, 'project_environment': staging.pk, 'scm_branch': 'foo'}, admin_user, expect=400)
-        r = post(url, {'name': 'a', 'rrule': RRULE, 'project_environment': staging.pk}, admin_user, expect=201)
-        # each field in its own request
-        assert 'scm_branch' in patch(r.data['url'], {'scm_branch': 'foo'}, admin_user, expect=400).data
-        patch(r.data['url'], {'scm_branch': 'foo', 'project_environment': None}, admin_user, expect=200)
+        r = post(url, {'name': 'a', 'rrule': RRULE, 'project_environment': staging.pk, 'scm_branch': 'foo'}, admin_user, expect=201)
+        job = env_jt.create_unified_job(**Schedule.objects.get(pk=r.data['id']).get_job_kwargs())
+        assert (job.project_environment, job.scm_branch) == (staging, 'foo')
+        patch(r.data['url'], {'scm_branch': None}, admin_user, expect=200)
+        job = env_jt.create_unified_job(**Schedule.objects.get(pk=r.data['id']).get_job_kwargs())
+        assert (job.project_environment, job.scm_branch) == (staging, 'develop')
 
     @pytest.mark.parametrize('prompts, expect', [({'scm_branch': 'foo'}, 'foo'), ({}, 'v1.4.0')])
     def test_sliced(self, env_jt, inventory, prompts, expect):
@@ -405,14 +410,3 @@ def test_project_update_fetches_all_branches(project, has_environment):
         task.build_extra_vars_file(project_update, '/tmp')
     extra_vars = write.call_args.args[1]
     assert ('scm_refspec' in extra_vars) is has_environment
-
-
-@pytest.mark.django_db
-def test_launch_with_default_environment_and_branch(launch, env_jt, production, admin_user):
-    """Asking for the environment that is the default is still asking for it, so a branch contradicts it"""
-    env_jt.project.allow_override = True
-    env_jt.project.save()
-    env_jt.ask_scm_branch_on_launch = True
-    env_jt.save()
-    r = launch(env_jt, admin_user, {'project_environment': production.pk, 'scm_branch': 'fix'}, expect=400)
-    assert 'scm_branch' in r.data

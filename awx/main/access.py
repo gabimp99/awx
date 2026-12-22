@@ -1399,7 +1399,7 @@ class ProjectAccess(NotificationAttachMixin, BaseAccess):
         return self.can_change(obj, None)
 
 
-class ProjectEnvironmentAccess(BaseAccess):
+class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
     """
     I can see project environments when:
      - I can see the project.
@@ -1407,10 +1407,15 @@ class ProjectEnvironmentAccess(BaseAccess):
        otherwise there would be no way to know what can be provided on launch.
     I can create/change/delete project environments when:
      - I am an admin of the project.
+     - I have use access to the inventory and credentials that I add.
+    I can use a project environment when:
+     - I have use access to its inventory and credentials, unless the job
+       template already uses them.
     """
 
     model = ProjectEnvironment
-    select_related = ('created_by', 'modified_by', 'project')
+    select_related = ('created_by', 'modified_by', 'project', 'inventory')
+    prefetch_related = ('credentials__credential_type',)
 
     def filtered_queryset(self):
         promptable_jts = JobTemplate.access_qs(self.user, 'execute').filter(ask_project_environment_on_launch=True, project__isnull=False)
@@ -1420,11 +1425,27 @@ class ProjectEnvironmentAccess(BaseAccess):
     def can_add(self, data):
         if not data:  # So the browseable API will work
             return Project.access_qs(self.user, 'change').exists()
-        return self.check_related('project', Project, data, mandatory=True)
+        return self.check_related('project', Project, data, mandatory=True) and self.check_related('inventory', Inventory, data, role_field='use_role')
 
     @check_superuser
     def can_change(self, obj, data):
-        return self.user in obj.project.admin_role and self.check_related('project', Project, data, obj=obj)
+        return (
+            self.user in obj.project.admin_role
+            and self.check_related('project', Project, data, obj=obj)
+            and self.check_related('inventory', Inventory, data, obj=obj, role_field='use_role')
+        )
+
+    @check_superuser
+    def can_use(self, obj, template=None):
+        inventory = obj.inventory
+        credentials = obj.credentials.exclude(pk__in=Credential.access_qs(self.user, 'use_credential'))
+        if isinstance(template, JobTemplate):
+            if template.project_environment_id == obj.pk:
+                return True
+            if template.inventory_id == obj.inventory_id:
+                inventory = None
+            credentials = credentials.exclude(pk__in=template.credentials.values('pk'))
+        return (inventory is None or self.user in inventory.use_role) and not credentials.exists()
 
     def can_delete(self, obj):
         return self.can_change(obj, None)
@@ -1484,7 +1505,7 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
         'modified_by',
         'inventory',
         'project',
-        'project_environment',
+        'project_environment__inventory',
         'organization',
         'next_schedule',
     )
@@ -1539,6 +1560,12 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
         if not self.check_related('execution_environment', ExecutionEnvironment, data, role_field='read_role'):
             return False
 
+        project_environment = get_value(ProjectEnvironment, 'project_environment')
+        if project_environment and not ProjectEnvironmentAccess(self.user).can_use(project_environment):
+            if self.save_messages:
+                self.messages['project_environment'] = [_('You do not have use permission on the inventory and credentials of the project environment')]
+            return False
+
         project = get_value(Project, 'project')
         # If the user has admin access to the project (as an org admin), should
         # be able to proceed without additional checks.
@@ -1572,7 +1599,7 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
             self.check_license()
 
             # Check the per-org limit
-            self.check_org_host_limit({'inventory': obj.inventory})
+            self.check_org_host_limit({'inventory': obj.get_default_inventory()})
 
         # Super users can start any job
         if self.user.is_superuser:
@@ -1593,6 +1620,11 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
 
         if not self.check_related('execution_environment', ExecutionEnvironment, data, obj=obj, role_field='read_role'):
             return False
+
+        if data.get('project_environment'):
+            project_environment = get_object_from_data('project_environment', ProjectEnvironment, data, obj=obj)
+            if not ProjectEnvironmentAccess(self.user).can_use(project_environment, template=obj):
+                return False
 
         for required_field, cls in (('inventory', Inventory), ('project', Project)):
             is_mandatory = True
@@ -1850,6 +1882,7 @@ class JobLaunchConfigAccess(UnifiedCredentialsMixin, BaseAccess):
      - use role to many-related credentials (if any present)
      - read access to many-related labels (if any present), unless the specified label is already in the template
      - read access to many-related instance groups (if any present), unless the specified instance group is already in the template
+     - use access to the inventory and credentials of the project environment (if present), unless they are already in the template
     """
 
     model = JobLaunchConfig
@@ -1871,6 +1904,27 @@ class JobLaunchConfigAccess(UnifiedCredentialsMixin, BaseAccess):
                 return False
         return True
 
+    def check_project_environment(self, data, obj=None, template=None):
+        if 'reference_obj' in data:
+            obj, data = data['reference_obj'], {}
+            environment = obj.project_environment
+        elif 'project_environment' in data:
+            environment = get_object_from_data('project_environment', ProjectEnvironment, data, obj=obj)
+            if obj and environment == obj.project_environment:
+                return True
+        else:
+            return True
+        if environment is None:
+            return True
+        if template is None:
+            if 'unified_job_template' in data:
+                template = get_object_from_data('unified_job_template', UnifiedJobTemplate, data, obj=obj)
+            elif isinstance(obj, JobLaunchConfig):
+                template = obj.job.unified_job_template
+            elif obj:
+                template = obj.unified_job_template
+        return ProjectEnvironmentAccess(self.user).can_use(environment, template=template)
+
     @check_superuser
     def can_add(self, data, template=None):
         # WARNING: duplicated with BulkJobLaunchSerializer, check when changing permission levels
@@ -1890,6 +1944,8 @@ class JobLaunchConfigAccess(UnifiedCredentialsMixin, BaseAccess):
                                 sub_obj_pks.remove(sub_obj.pk)
                     if cls.objects.filter(pk__in=sub_obj_pks).exclude(pk__in=self._related_filtered_queryset(cls)).exists():
                         return False
+        if not self.check_project_environment(data, template=template):
+            return False
         return self.check_related('inventory', Inventory, data, role_field='use_role') and self.check_related(
             'execution_environment', ExecutionEnvironment, data, role_field='read_role'
         )
@@ -1898,13 +1954,17 @@ class JobLaunchConfigAccess(UnifiedCredentialsMixin, BaseAccess):
     def can_use(self, obj):
         return (
             self.has_obj_m2m_access(obj)
+            and self.check_project_environment({'reference_obj': obj})
             and self.check_related('inventory', Inventory, {}, obj=obj, role_field='use_role', mandatory=True)
             and self.check_related('execution_environment', ExecutionEnvironment, {}, obj=obj, role_field='read_role')
         )
 
+    @check_superuser
     def can_change(self, obj, data):
-        return self.check_related('inventory', Inventory, data, obj=obj, role_field='use_role') and self.check_related(
-            'execution_environment', ExecutionEnvironment, data, obj=obj, role_field='read_role'
+        return (
+            self.check_related('inventory', Inventory, data, obj=obj, role_field='use_role')
+            and self.check_related('execution_environment', ExecutionEnvironment, data, obj=obj, role_field='read_role')
+            and self.check_project_environment(data or {}, obj=obj)
         )
 
 
@@ -1945,6 +2005,7 @@ class WorkflowJobTemplateNodeAccess(UnifiedCredentialsMixin, BaseAccess):
             and self.check_related('unified_job_template', UnifiedJobTemplate, data, role_field='execute_role')
             and self.check_related('inventory', Inventory, data, role_field='use_role')
             and self.check_related('execution_environment', ExecutionEnvironment, data, role_field='read_role')
+            and JobLaunchConfigAccess(self.user).check_project_environment(data)
         )
 
     def wfjt_admin(self, obj):
@@ -2582,6 +2643,7 @@ class ScheduleAccess(UnifiedCredentialsMixin, BaseAccess):
     select_related = (
         'created_by',
         'modified_by',
+        'project_environment__inventory',
     )
     prefetch_related = (
         'unified_job_template',

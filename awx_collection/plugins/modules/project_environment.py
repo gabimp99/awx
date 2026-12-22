@@ -19,6 +19,7 @@ short_description: create, update, or destroy environments of a project.
 description:
     - Create, update, or destroy environments of a project in Automation Platform Controller.
     - An environment gives a name to a branch, tag or commit of a project, such as Staging or Production.
+      It can also have the inventory, credentials and variables to use instead of the ones of the job template.
       A single job template can run on any of the environments of its project.
     - This is not related to execution environments, see M(awx.awx.execution_environment) for those.
 options:
@@ -46,6 +47,26 @@ options:
         - Branch, tag or commit of the project to use in the environment.
         - Required to create an environment.
       type: str
+    inventory:
+      description:
+        - Name, ID, or named URL of the inventory to use instead of the one of the job template.
+        - Use an empty string to remove it.
+      type: str
+    credentials:
+      description:
+        - List of names, IDs, or named URLs of the credentials to use instead of the ones of the job template of the same type.
+        - Use an empty list to remove them.
+      type: list
+      elements: str
+    extra_vars:
+      description:
+        - Variables to add to the ones of the job template. If both have the same variable, this one is used.
+      type: dict
+    missing_resources:
+      description:
+        - The controller sets this in the environments whose inventory or credentials are deleted, and then they can not be used.
+        - Set it to C(false) to use the environment again. This is the default if I(inventory) or I(credentials) are specified.
+      type: bool
     state:
       description:
         - Desired state of the resource.
@@ -68,8 +89,15 @@ EXAMPLES = '''
     name: "Production"
     project: "Demo"
     scm_branch: "v1.4.0"
+    inventory: "Production servers"
+    credentials:
+      - "Production SSH key"
+    extra_vars:
+      replicas: 5
 '''
 
+
+import json
 
 from ..module_utils.controller_api import ControllerAPIModule
 
@@ -82,6 +110,10 @@ def main():
         description=dict(),
         project=dict(required=True),
         scm_branch=dict(),
+        inventory=dict(),
+        credentials=dict(type='list', elements='str'),
+        extra_vars=dict(type='dict'),
+        missing_resources=dict(type='bool'),
         state=dict(choices=['present', 'absent', 'exists'], default='present'),
     )
 
@@ -113,8 +145,28 @@ def main():
         if field_val is not None:
             new_fields[field_name] = field_val
 
+    inventory = module.params.get('inventory')
+    if inventory is not None:
+        new_fields['inventory'] = module.resolve_name_to_id('inventories', inventory) if inventory else None
+    extra_vars = module.params.get('extra_vars')
+    if extra_vars is not None:
+        new_fields['extra_vars'] = json.dumps(extra_vars)
+
+    associations = {}
+    credentials = module.params.get('credentials')
+    if credentials is not None:
+        associations['credentials'] = [module.resolve_name_to_id('credentials', credential) for credential in credentials]
+
+    missing_resources = module.params.get('missing_resources')
+    if missing_resources is None and (inventory is not None or credentials is not None):
+        missing_resources = False
+    if missing_resources is not None:
+        new_fields['missing_resources'] = missing_resources
+
     # If the state was present and we can let the module build or update the existing item, this will return on its own
-    module.create_or_update_if_needed(existing_item, new_fields, endpoint='project_environments', item_type='project_environment')
+    module.create_or_update_if_needed(
+        existing_item, new_fields, endpoint='project_environments', item_type='project_environment', associations=associations
+    )
 
 
 if __name__ == '__main__':

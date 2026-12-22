@@ -40,7 +40,7 @@ options:
     project_environment:
       description:
         - Name or ID of the environment of the project applied as a prompt, if job template prompts for project environment
-        - Can not be used at the same time as C(scm_branch). Set it to an empty string to remove the environment.
+        - Set it to an empty string to remove the environment.
       type: str
     job_type:
       description:

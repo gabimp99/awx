@@ -1155,6 +1155,25 @@ class ProjectEnvironmentDetail(RetrieveUpdateDestroyAPIView):
         super().perform_destroy(instance, check_permission=False)
 
 
+class ProjectEnvironmentCredentialsList(SubListAttachDetachAPIView):
+    model = models.Credential
+    serializer_class = serializers.CredentialSerializer
+    parent_model = models.ProjectEnvironment
+    relationship = 'credentials'
+    filter_read_permission = False
+    resource_purpose = 'credentials of a project environment'
+
+    def is_valid_relation(self, parent, sub, created=False):
+        if sub.unique_hash() in [cred.unique_hash() for cred in parent.credentials.all()]:
+            return {"error": _("Cannot assign multiple {credential_type} credentials.").format(credential_type=sub.unique_hash(display=True))}
+        kind = sub.credential_type.kind
+        if kind not in models.ProjectEnvironment.SUPPORTED_CREDENTIAL_KINDS:
+            return {'error': _('Cannot assign a Credential of kind `{}`.').format(kind)}
+        if sub.passwords_needed:
+            return {'error': _('Cannot assign a Credential that prompts for passwords.')}
+        return super().is_valid_relation(parent, sub, created)
+
+
 class ProjectEnvironmentActivityStreamList(SubListAPIView):
     model = models.ActivityStream
     serializer_class = serializers.ActivityStreamSerializer
@@ -1267,6 +1286,19 @@ class ProjectCopy(CopyAPIView):
     model = models.Project
     copy_return_serializer_class = serializers.ProjectSerializer
     resource_purpose = 'copy of a project'
+
+    @staticmethod
+    def deep_copy_permission_check_func(user, new_objs):
+        for environment in new_objs:
+            inventory = environment.inventory
+            if inventory and not user.can_access(models.Inventory, 'use', inventory):
+                environment.inventory = None
+                environment.missing_resources = True
+            for cred in environment.credentials.all():
+                if not user.can_access(models.Credential, 'use', cred):
+                    environment.credentials.remove(cred)
+                    environment.missing_resources = True
+            environment.save()
 
 
 class UserList(ListCreateAPIView):
@@ -2776,7 +2808,26 @@ class JobTemplateLaunch(RetrieveAPIView):
     obj_permission_type = 'start'
     serializer_class = serializers.JobLaunchSerializer
     always_allow_superuser = False
+    rest_filters_reserved_names = ('project_environment',)
     resource_purpose = 'launch a job from a job template'
+
+    def get_object(self):
+        obj = super().get_object()
+        environment_id = self.request.query_params.get('project_environment') if self.request.method == 'GET' else None
+        if environment_id:
+            # Show the values that would be used if this environment is provided on launch
+            environment = models.ProjectEnvironment.objects.filter(pk=environment_id, project=obj.project_id).first() if environment_id.isdigit() else None
+            if environment is None or not self.request.user.can_access(models.ProjectEnvironment, 'read', environment):
+                raise ParseError({'project_environment': [_('This environment does not belong to the project of the job template.')]})
+            self.template_environment = obj.project_environment
+            obj.project_environment = environment  # not saved
+        return obj
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        if hasattr(self, 'template_environment'):
+            context['template_environment'] = self.template_environment
+        return context
 
     def update_raw_data(self, data):
         """
@@ -3192,7 +3243,7 @@ class JobTemplateCallback(GenericAPIView):
             return set()
         # Find the host objects to search for a match.
         obj = self.get_object()
-        hosts = obj.inventory.hosts.all()
+        hosts = obj.get_default_inventory().hosts.all()
         # Populate host_mappings
         host_mappings = {}
         for host in hosts:
@@ -3239,7 +3290,8 @@ class JobTemplateCallback(GenericAPIView):
         # Permission class should have already validated host_config_key.
         job_template = self.get_object()
         # Attempt to find matching hosts based on remote address.
-        if job_template.inventory:
+        inventory = job_template.get_default_inventory()
+        if inventory:
             matching_hosts = self.find_matching_hosts()
         else:
             return Response({"msg": _("Cannot start automatically, an inventory is required.")}, status=status.HTTP_400_BAD_REQUEST)
@@ -3247,7 +3299,7 @@ class JobTemplateCallback(GenericAPIView):
         # match again.
         inventory_sources_already_updated = []
         if len(matching_hosts) != 1:
-            inventory_sources = job_template.inventory.inventory_sources.filter(update_on_launch=True)
+            inventory_sources = inventory.inventory_sources.filter(update_on_launch=True)
             inventory_update_pks = set()
             for inventory_source in inventory_sources:
                 if inventory_source.needs_update_on_launch:
@@ -3614,6 +3666,9 @@ class WorkflowJobTemplateCopy(CopyAPIView):
                     continue
                 elif field_name in ['inventory']:
                     if not user.can_access(item.__class__, 'use', item):
+                        setattr(obj, field_name, None)
+                elif field_name in ['project_environment']:
+                    if not user.can_access(item.__class__, 'use', item, obj.unified_job_template):
                         setattr(obj, field_name, None)
                 elif field_name in ['unified_job_template']:
                     if not user.can_access(item.__class__, 'start', item, validate_license=False):

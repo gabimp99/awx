@@ -32,6 +32,7 @@ from ansible_base.rbac.models import RoleUserAssignment, RoleTeamAssignment
 # AWX
 from awx.main.models import (
     ActivityStream,
+    Credential,
     ExecutionEnvironment,
     Group,
     Host,
@@ -650,6 +651,17 @@ def _handle_image_cleanup(removed_image, pk, new_image=None):
         return
 
     handle_removed_image.delay(remove_images=[removed_image])
+
+
+@receiver(pre_delete, sender=Inventory)
+def flag_environments_of_deleted_inventory(sender, instance, **kwargs):
+    # Otherwise jobs would silently run on the inventory of the job template
+    instance.projectenvironments.update(missing_resources=True)
+
+
+@receiver(pre_delete, sender=Credential)
+def flag_environments_of_deleted_credential(sender, instance, **kwargs):
+    instance.projectenvironments.update(missing_resources=True)
 
 
 @receiver(pre_delete, sender=ExecutionEnvironment)

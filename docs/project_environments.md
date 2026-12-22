@@ -1,12 +1,21 @@
 ## Project Environments
 
-_Background:_ Teams often keep the content of each deployment stage in a different
-branch or tag of the same project, for example `develop` for staging and `v1.4.0` for
-production. A project environment gives a name to one of those branches, so that a
-single Job Template can be used for all of them.
+_Background:_ Teams often deploy the same content to several places, such as staging and
+production. What changes between them is the branch or tag of the project, for example
+`develop` for staging and `v1.4.0` for production, and also the hosts, the credentials and
+some variables. A project environment puts all of that under a name, so that a single
+Job Template can be used for all of them.
 
-An environment has a `name`, that is unique in its project, and a `scm_branch`, which can
-be a branch, a tag, a commit hash, or any other reference that the project can fetch.
+An environment has the following fields. Only the first two are required.
+
+| Field         | Use                                                                             |
+| ------------- | ------------------------------------------------------------------------------- |
+| `name`        | Unique in its project                                                           |
+| `scm_branch`  | Branch, tag, commit hash, or any other reference that the project can fetch     |
+| `inventory`   | Replaces the inventory of the Job Template                                      |
+| `credentials` | Replace the credentials of the Job Template of the same type, and add to the rest |
+| `extra_vars`  | Added to the variables of the Job Template, and win if both have the same one   |
+
 Only `git` and `svn` projects can have environments.
 
 These are not related to [execution environments](./execution_environments.md), which are
@@ -17,6 +26,7 @@ the container images that jobs run in.
 | `/api/v2/projects/N/environments/`    | List and create the environments of a project  |
 | `/api/v2/project_environments/`       | List and create environments                   |
 | `/api/v2/project_environments/N/`     | View, edit and delete an environment           |
+| `/api/v2/project_environments/N/credentials/` | List, attach and detach its credentials |
 
 ### Use in Job Templates
 
@@ -30,19 +40,34 @@ POST /api/v2/job_templates/N/launch/
 {"project_environment": 42}
 ```
 
-The job saves both the `project_environment` and the `scm_branch` that it had at that
-moment, so editing the environment later does not change what is shown for past jobs.
+A Job Template needs an inventory, unless it prompts for the inventory or the environment, or
+its default environment has one.
 
-The environment of a job is determined in this order:
+### What Jobs Use
 
- 1. the `project_environment` provided on launch
- 2. none, if a non-blank `scm_branch` is provided on launch
- 3. the `project_environment` of the Job Template
+The environment of a job is the one provided on launch, or else the default one of the Job
+Template. The branch, inventory, credentials and variables are then determined in this order:
 
-A `project_environment` and a `scm_branch` contradict each other, so the API rejects
-requests that provide both, as well as Job Templates that have both.
-If a Workflow Job Template provides a `scm_branch`, and the Job Template of a node prompts
-for it, then that branch replaces the environment of the node.
+ 1. what is provided on launch, or saved in the schedule or workflow node
+ 2. what the environment has
+ 3. what the Job Template has
+
+For example, launching with an `inventory` and a `project_environment` uses that inventory,
+and everything else from the environment. Credentials are replaced by type, and variables are
+replaced one by one.
+
+A `scm_branch` provided on launch replaces only the branch of the environment. The other
+values of the environment are still used, so a fix can be tested in staging before it is
+merged. If the `scm_branch` is blank or is the one of the Job Template, then the branch of
+the environment is used. A Job Template can not have both a `project_environment` and a
+`scm_branch`, because the branch would never be used.
+
+`GET /api/v2/job_templates/N/launch/` includes the values of the default environment in its
+`defaults`. Add `?project_environment=42` to see the values of another one. The web interface
+uses this to fill in the prompts when an environment is selected.
+
+The job saves the values that it used, so editing the environment later does not change what
+is shown for past jobs.
 
 ### Differences With Branch Override
 
@@ -60,14 +85,28 @@ is not validated if it could be from another branch.
  - Admins of the project can create, edit and delete its environments.
  - Environments are visible to users who can view the project, and to users who can
    execute a Job Template that prompts for them.
+ - Adding an inventory or a credential to an environment needs the `use` role on it.
+ - Choosing an environment in a Job Template, on launch, in a schedule or in a workflow node
+   needs the `use` role on its inventory and credentials, except for the ones that the Job
+   Template already has. The `execute` role is enough to launch a Job Template with its
+   default environment, the same as with its default inventory and credentials.
 
 ### Things to Consider
 
- - Editing the `scm_branch` of an environment affects everything that uses it. This allows
+ - Editing an environment affects everything that uses it. This allows
    promoting a release in a single place, but it also means that project admins decide
    what runs in Job Templates they may not have access to.
- - Relaunching a job uses the branch that its environment has now, not the one it had
+ - Relaunching a job uses the values that its environment has now, not the ones it had
    when the job was first launched.
+ - If the inventory or a credential of an environment is deleted, then `missing_resources`
+   is set in the environment and it can not be used. Otherwise its jobs would run with the
+   inventory or credentials of the Job Template, which could be the ones of another
+   environment. After reviewing the environment, set `missing_resources` to `false`. Saving
+   the form in the web interface also does it.
+ - Credentials that prompt for a password on launch can not be added to an environment.
+ - Jinja expressions in `extra_vars` are evaluated in the same cases as the ones in the
+   variables of a Job Template, because project admins already control the playbooks. Do not
+   put secrets in them, since everyone who can view the environment can read them.
  - An environment can not be deleted while Job Templates, schedules, workflow nodes, or
    active workflow jobs use it, and the API responds with a 409 that lists them. If the
    environment that was provided on launch for a job is deleted afterwards, then

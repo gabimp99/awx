@@ -71,7 +71,7 @@ options:
     project_environment:
       description:
         - Name or ID of the environment of the project to run the template on, only used if prompt for project environment is set.
-        - Can not be used at the same time as C(scm_branch).
+        - It can have the branch, inventory, credentials and variables to use. The ones that are given here replace them.
       type: str
     skip_tags:
       description:

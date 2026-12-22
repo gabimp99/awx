@@ -1,7 +1,10 @@
+from contextlib import suppress
+
 from awxkit.api.mixins import DSAdapter, HasCreate
-from awxkit.api.pages import Project
+from awxkit.api.pages import Inventory, Project
 from awxkit.api.resources import resources
-from awxkit.utils import random_title, PseudoNamespace
+from awxkit.utils import random_title, set_payload_foreign_key_args, update_payload, PseudoNamespace
+import awxkit.exceptions as exc
 
 from . import base
 from . import page
@@ -9,16 +12,18 @@ from . import page
 
 class ProjectEnvironment(HasCreate, base.Base):
     dependencies = [Project]
+    optional_dependencies = [Inventory]
     NATURAL_KEY = ('project', 'name')
 
     def payload(self, project, name='', description='', scm_branch='', **kwargs):
-        return PseudoNamespace(
+        payload = PseudoNamespace(
             name=name or 'ProjectEnvironment - {}'.format(random_title()),
             description=description or random_title(10),
             project=project.id,
             scm_branch=scm_branch or 'main',
-            **kwargs,
         )
+        update_payload(payload, ('extra_vars', 'missing_resources'), kwargs)
+        return set_payload_foreign_key_args(payload, ('inventory',), kwargs)
 
     def create_payload(self, name='', description='', project=Project, scm_branch='', **kwargs):
         self.create_and_update_dependencies(project)
@@ -29,6 +34,14 @@ class ProjectEnvironment(HasCreate, base.Base):
     def create(self, name='', description='', project=Project, scm_branch='', **kwargs):
         payload = self.create_payload(name=name, description=description, project=project, scm_branch=scm_branch, **kwargs)
         return self.update_identity(ProjectEnvironments(self.connection).post(payload))
+
+    def add_credential(self, credential):
+        with suppress(exc.NoContent):
+            self.related.credentials.post(dict(id=credential.id))
+
+    def remove_credential(self, credential):
+        with suppress(exc.NoContent):
+            self.related.credentials.post(dict(id=credential.id, disassociate=True))
 
 
 page.register_page(

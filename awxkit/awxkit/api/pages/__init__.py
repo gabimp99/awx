@@ -15,8 +15,8 @@ from .unified_jobs import *  # NOQA
 from .unified_job_templates import *  # NOQA
 from .execution_environments import *  # NOQA
 from .projects import *  # NOQA
-from .project_environments import *  # NOQA
 from .inventory import *  # NOQA
+from .project_environments import *  # NOQA
 from .system_job_templates import *  # NOQA
 from .job_templates import *  # NOQA
 from .jobs import *  # NOQA

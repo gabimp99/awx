@@ -370,6 +370,12 @@ class UnifiedJobTemplate(PolymorphicModel, CommonModelNameNotUnique, ExecutionEn
 
         return NotificationTemplate.objects.none()
 
+    def get_default_credentials(self, prompts=None):
+        """
+        Credentials to use if none are provided on launch.
+        """
+        return list(self.credentials.all())
+
     def create_unified_job(self, instance_groups=None, **kwargs):
         """
         Create a new unified job based on this unified job template.
@@ -440,12 +446,14 @@ class UnifiedJobTemplate(PolymorphicModel, CommonModelNameNotUnique, ExecutionEn
         # Labels and credentials copied here
         if validated_kwargs.get('credentials'):
             Credential = UnifiedJob._meta.get_field('credentials').related_model
-            cred_dict = Credential.unique_dict(self.credentials.all())
+            cred_dict = Credential.unique_dict(self.get_default_credentials(kwargs))
             prompted_dict = Credential.unique_dict(validated_kwargs['credentials'])
             # combine prompted credentials with JT
             cred_dict.update(prompted_dict)
             validated_kwargs['credentials'] = [cred for cred in cred_dict.values()]
             kwargs['credentials'] = validated_kwargs['credentials']
+        elif 'credentials' in fields:
+            validated_kwargs['credentials'] = self.get_default_credentials(kwargs)  # not a prompt, so not in the launch config
 
         with disable_activity_stream():
             copy_m2m_relationships(self, unified_job, fields, kwargs=validated_kwargs)
@@ -1063,7 +1071,9 @@ class UnifiedJob(
                     getattr(config, field_name).add(item)
             else:
                 # Assuming this field merges prompts with parent, save just the diff
-                if field_name in [field.name for field in parent._meta.get_fields()]:
+                if field_name == 'credentials':
+                    prompted_items = set(prompted_items) - set(parent.get_default_credentials(kwargs))
+                elif field_name in [field.name for field in parent._meta.get_fields()]:
                     prompted_items = set(prompted_items) - set(getattr(parent, field_name).all())
                 if prompted_items:
                     getattr(config, field_name).add(*prompted_items)

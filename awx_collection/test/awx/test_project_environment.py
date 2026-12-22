@@ -60,6 +60,32 @@ def test_project_environment(run, project, production):
 
 
 @pytest.mark.django_db
+def test_project_environment_resources(run, project, inventory, machine_credential, production):
+    params = {
+        'name': 'production',
+        'project': project.name,
+        'inventory': inventory.name,
+        'credentials': [machine_credential.name],
+        'extra_vars': {'replicas': 5},
+    }
+    run('project_environment', params)
+    production.refresh_from_db()
+    assert (production.inventory, list(production.credentials.all()), production.extra_vars_dict) == (inventory, [machine_credential], {'replicas': 5})
+    run('project_environment', params, changed=False)
+
+    # Giving the resources again makes the environment usable after one is deleted
+    ProjectEnvironment.objects.filter(pk=production.pk).update(missing_resources=True)
+    run('project_environment', {'name': 'production', 'project': project.name, 'scm_branch': 'v1'}, changed=False)
+    run('project_environment', params)
+    production.refresh_from_db()
+    assert production.missing_resources is False
+
+    run('project_environment', {'name': 'production', 'project': project.name, 'inventory': '', 'credentials': []})
+    production.refresh_from_db()
+    assert (production.inventory, production.credentials.count(), production.extra_vars_dict) == (None, 0, {'replicas': 5})
+
+
+@pytest.mark.django_db
 def test_job_template(run, project, inventory, production):
     params = {
         'name': 'foo',
@@ -136,7 +162,10 @@ def test_workflow_with_nodes(run, organization, env_jt, production):
 
 
 @pytest.mark.django_db
-def test_export(run_module, env_jt, admin_user):
+def test_export(run_module, env_jt, staging, inventory, machine_credential, admin_user):
+    staging.inventory = inventory
+    staging.save()
+    staging.credentials.add(machine_credential)
     result = run_module('export', {'all': True}, admin_user)
     assert not result.get('failed', False), result.get('msg', result)
     natural_key = {'type': 'project_environment', 'name': 'staging'}
@@ -144,6 +173,8 @@ def test_export(run_module, env_jt, admin_user):
     (environment,) = result['assets']['project_environments']
     assert environment['scm_branch'] == 'develop'
     assert environment['project']['name'] == env_jt.project.name
+    assert environment['inventory']['name'] == inventory.name
+    assert [cred['name'] for cred in environment['related']['credentials']] == [machine_credential.name]
     assert natural_key.items() <= environment['natural_key'].items()
 
     (jt,) = result['assets']['job_templates']
