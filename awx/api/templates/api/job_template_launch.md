@@ -34,7 +34,8 @@ The response will include the following fields:
   job_template provides (object, read-only)
 
 Add `?project_environment=<id>` to get the values that are used if that
-environment is provided on launch.
+environment is provided on launch. If the environment is locked, then
+`ask_inventory_on_launch` and `ask_scm_branch_on_launch` are `false`.
 {% endifmeth %}
 {% ifmeth POST %}Make a POST request to this resource to launch the job_template. If any
 passwords, inventory, or extra variables (extra_vars) are required, they must

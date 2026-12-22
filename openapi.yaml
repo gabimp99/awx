@@ -13861,6 +13861,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/Credential'
           description: ''
+  /api/v2/project_environments/{id}/playbooks/:
+    get:
+      operationId: project_environments_playbooks_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - project_environments
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironmentPlaybooks'
+          description: ''
   /api/v2/project_updates/:
     get:
       operationId: project_updates_list
@@ -33089,6 +33108,13 @@ components:
           description: Set when the inventory or a credential of the environment is
             deleted. Jobs can not use the environment until this is set to false,
             because they would run with the inventory or credentials of the job template.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Always run this environment on its inventory and with its branch.
+            Another inventory or branch can not be provided on launch, so that each
+            version of the code only runs on the machines it is meant for.
     PatchedProjectRequest:
       type: object
       properties:
@@ -34707,10 +34733,39 @@ components:
           description: Set when the inventory or a credential of the environment is
             deleted. Jobs can not use the environment until this is set to false,
             because they would run with the inventory or credentials of the job template.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Always run this environment on its inventory and with its branch.
+            Another inventory or branch can not be provided on launch, so that each
+            version of the code only runs on the machines it is meant for.
+        status:
+          enum:
+          - never updated
+          - pending
+          - successful
+          - failed
+          type: string
+          x-spec-enum-id: 4119c1bbee6c9804
+          readOnly: true
+          description: |-
+            Result of the last time that the branch, tag or commit of this environment was updated.
+
+            * `never updated` - Never Updated
+            * `pending` - Pending
+            * `successful` - Successful
+            * `failed` - Failed
       required:
       - name
       - project
       - scm_branch
+    ProjectEnvironmentPlaybooks:
+      type: object
+      properties:
+        playbooks:
+          readOnly: true
+          description: Array of playbooks available in the branch of this environment.
     ProjectEnvironmentRequest:
       type: object
       properties:
@@ -34751,6 +34806,13 @@ components:
           description: Set when the inventory or a credential of the environment is
             deleted. Jobs can not use the environment until this is set to false,
             because they would run with the inventory or credentials of the job template.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Always run this environment on its inventory and with its branch.
+            Another inventory or branch can not be provided on launch, so that each
+            version of the code only runs on the machines it is meant for.
       required:
       - name
       - project

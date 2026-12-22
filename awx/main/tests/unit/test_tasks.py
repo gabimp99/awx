@@ -2216,6 +2216,7 @@ class TestWriteRevisionMarker:
         instance.scm_type = 'insights'
         instance.launch_type = 'sync'
         instance.job_type = 'run'
+        instance.branch_override = False
         instance.job_tags = 'update_insights'
         instance.get_project_path.return_value = project_path
         instance.get_cache_path.return_value = str(tmp_path / 'cache')
@@ -2245,6 +2246,7 @@ class TestWriteRevisionMarker:
         instance.scm_type = 'git'
         instance.launch_type = 'sync'
         instance.job_type = 'run'
+        instance.branch_override = False
         instance.job_tags = 'update_git'
         instance.get_project_path.return_value = project_path
         instance.get_cache_path.return_value = str(tmp_path / 'cache')
@@ -2276,6 +2278,7 @@ class TestWriteRevisionMarker:
         instance.scm_type = 'insights'
         instance.launch_type = 'sync'
         instance.job_type = 'run'
+        instance.branch_override = False
         instance.job_tags = 'update_insights'
         instance.get_project_path.return_value = project_path
         instance.get_cache_path.return_value = str(tmp_path / 'cache')
@@ -2306,6 +2309,7 @@ class TestWriteRevisionMarker:
         instance.scm_type = 'insights'
         instance.launch_type = 'sync'
         instance.job_type = 'run'
+        instance.branch_override = False
         instance.job_tags = 'update_insights'
         instance.get_project_path.return_value = project_path
         instance.get_cache_path.return_value = str(tmp_path / 'cache')
@@ -2332,6 +2336,7 @@ class TestWriteRevisionMarker:
         instance.scm_type = 'insights'
         instance.launch_type = 'sync'
         instance.job_type = 'run'
+        instance.branch_override = False
         instance.job_tags = 'update_insights'
         instance.get_project_path.return_value = project_path
         instance.get_cache_path.return_value = str(tmp_path / 'cache')

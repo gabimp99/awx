@@ -15,6 +15,7 @@ An environment has the following fields. Only the first two are required.
 | `inventory`   | Replaces the inventory of the Job Template                                      |
 | `credentials` | Replace the credentials of the Job Template of the same type, and add to the rest |
 | `extra_vars`  | Added to the variables of the Job Template, and win if both have the same one   |
+| `locked`      | Do not allow another inventory or branch, see [below](#locked-environments)     |
 
 Only `git` and `svn` projects can have environments.
 
@@ -27,6 +28,7 @@ the container images that jobs run in.
 | `/api/v2/project_environments/`       | List and create environments                   |
 | `/api/v2/project_environments/N/`     | View, edit and delete an environment           |
 | `/api/v2/project_environments/N/credentials/` | List, attach and detach its credentials |
+| `/api/v2/project_environments/N/playbooks/`   | List the playbooks of its branch        |
 
 ### Use in Job Templates
 
@@ -76,9 +78,67 @@ is shown for past jobs.
 choose from the list that the admins of the project maintain.
 Both features can be used in the same project.
 
-The rest of the document about branch override also applies to environments: the project
-is updated before the job starts if the branch is not the default one, and the `playbook`
-is not validated if it could be from another branch.
+The rest of the document about branch override also applies to environments: the branch
+is updated before the job starts if it is not the default one of the project. The difference
+is that the playbooks of the environments are known, so the `playbook` is validated.
+
+### Locked Environments
+
+By default an environment only provides values, and a Job Template that prompts for the
+inventory or the branch lets users replace them. Set `locked` to prevent it, so that a version
+of the code only runs on the machines it is meant for. A locked environment needs an `inventory`.
+
+ - Providing another `inventory` or `scm_branch` on launch, in a schedule, in a workflow node,
+   or in a bulk job launch is rejected.
+ - The ones that cannot be rejected are ignored, and the job uses the values of the environment.
+   This applies to the inventory of a workflow, to schedules and nodes that were saved before
+   the environment was locked, and to relaunching older jobs.
+ - `ask_inventory_on_launch` and `ask_scm_branch_on_launch` are `false` in the response of
+   `GET /api/v2/job_templates/N/launch/?project_environment=42`.
+
+This limits what can run in the environment, but it does not reserve the inventory. A Job
+Template that does not use the environment can still use the same inventory, if the user has
+the `use` role on it.
+
+### Playbooks and Project Updates
+
+The playbooks in the branch of each environment are saved when its project is updated. An
+environment can only be the default one of a Job Template if its branch has the `playbook` of
+the Job Template, even if the project has `allow_override`. The same applies to choosing it on
+launch, in a schedule or in a workflow node, unless another `scm_branch` is also provided. If
+a Job Template prompts for the environment and does not have a default one, then its `playbook`
+has to be in the default branch or in the branch of one of the environments.
+
+The `status` of an environment is the result of the last update of its branch:
+
+| Status          | Meaning                                                                    |
+| --------------- | -------------------------------------------------------------------------- |
+| `never updated` | The project was not updated since the environment exists                    |
+| `pending`       | The branch is being updated, which happens after changing it               |
+| `successful`    | The playbooks are known                                                    |
+| `failed`        | The branch could not be updated, for example because it does not exist     |
+
+Job Templates can only be saved with an environment that is `successful`. The other ones can
+still be provided on launch, because the job updates the branch again.
+
+What happens after a failure depends on what was being updated:
+
+ - **The project**, which gets its default branch: it affects all of its environments. If the
+   project is updated on launch, then the jobs that were waiting for that update fail. Otherwise
+   new jobs can not start until the project is updated successfully. This is the same as
+   without environments. The `status` of the environments does not change.
+ - **The branch of an environment**, either when the project is updated, after saving the
+   environment, or when a job starts: only that environment fails, and the job if there is one.
+   The status of the project does not change, and the other environments can still be used.
+
+Saving an environment updates only its branch, so the revision that the project is using does
+not change. Saving again an environment that failed is a way to retry.
+
+In `git` projects, the content of submodules is not known without checking out the branch, so
+their playbooks are the ones of the default branch if the environment was updated together with
+the project. Updating the project does not update again the environments of `svn` projects, nor the
+ones that use a reference that is not a branch or a tag, such as `refs/pull/62/head`. Their playbooks
+are updated when a job runs in them.
 
 ### Permissions
 

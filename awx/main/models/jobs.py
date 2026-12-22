@@ -431,6 +431,12 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         return self._passwords_needed()
 
     def create_unified_job(self, **kwargs):
+        environment = self.get_launch_environment(kwargs)
+        if environment and environment.locked:
+            # They are normally rejected before, but there are ways to get here with prompts that were
+            # saved before the environment was locked, such as relaunching a job
+            for field_name in environment.LOCKED_FIELDS:
+                kwargs.pop(field_name, None)
         prevent_slicing = kwargs.pop('_prevent_slicing', False)
         slice_ct = self.get_effective_slice_ct(kwargs)
         slice_event = bool(slice_ct > 1 and (not prevent_slicing))
@@ -556,6 +562,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 # no-op case: Fields the same as template's value
                 # counted as neither accepted or ignored
                 continue
+            elif environment and environment.locked and field_name in environment.LOCKED_FIELDS:
+                rejected_data[field_name] = new_value
+                errors_dict[field_name] = _('Environment {} is locked, so it can only be used with its own inventory and branch.').format(environment.name)
+                continue
             elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch:
                 # special case of "not provided" for branches
                 # job template does not provide branch, runs with default branch
@@ -593,6 +603,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
             errors_dict['project_environment'] = _('The inventory or a credential of environment {} was deleted. Edit the environment before using it.').format(
                 environment.name
             )
+        elif environment and 'scm_branch' not in prompted_data:
+            playbook_error = environment.get_playbook_error(self.playbook)
+            if playbook_error:
+                errors_dict['project_environment'] = playbook_error
 
         if 'prompts' not in exclude_errors and (not getattr(self, 'ask_credential_on_launch', False)) and self._passwords_needed(environment_prompt):
             errors_dict['passwords_needed_to_start'] = _('Saved launch configurations cannot provide passwords needed to start.')

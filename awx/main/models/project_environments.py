@@ -26,13 +26,23 @@ class ProjectEnvironment(CommonModelNameNotUnique):
     Not to be confused with ExecutionEnvironment, which is a container image.
     """
 
-    FIELDS_TO_PRESERVE_AT_COPY = ['name', 'description', 'project', 'scm_branch', 'inventory', 'credentials', 'extra_vars', 'missing_resources']
+    FIELDS_TO_PRESERVE_AT_COPY = ['name', 'description', 'project', 'scm_branch', 'inventory', 'credentials', 'extra_vars', 'missing_resources', 'locked']
 
     # Only these source control types have the concept of a branch or revision
     SUPPORTED_SCM_TYPES = ('git', 'svn')
 
     # Same kinds that job templates accept
     SUPPORTED_CREDENTIAL_KINDS = ('ssh', 'vault', 'cloud', 'net', 'kubernetes')
+
+    # Prompts that a locked environment does not accept
+    LOCKED_FIELDS = ('inventory', 'scm_branch')
+
+    STATUS_CHOICES = [
+        ('never updated', _('Never Updated')),
+        ('pending', _('Pending')),
+        ('successful', _('Successful')),
+        ('failed', _('Failed')),
+    ]
 
     class Meta:
         app_label = 'main'
@@ -80,7 +90,94 @@ class ProjectEnvironment(CommonModelNameNotUnique):
         ),
     )
 
+    locked = models.BooleanField(
+        default=False,
+        help_text=_(
+            'Always run this environment on its inventory and with its branch. Another inventory or branch can not be provided on launch, '
+            'so that each version of the code only runs on the machines it is meant for.'
+        ),
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=STATUS_CHOICES,
+        default='never updated',
+        editable=False,
+        help_text=_('Result of the last time that the branch, tag or commit of this environment was updated.'),
+    )
+    playbook_files = models.JSONField(
+        blank=True,
+        default=list,
+        editable=False,
+        verbose_name=_('Playbook Files'),
+        help_text=_('List of playbooks found in the branch, tag or commit of this environment.'),
+    )
+
     extra_vars_dict = VarsDictProperty('extra_vars', True)
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        needs_update = False
+        if update_fields is None or 'scm_branch' in update_fields:
+            old_branch = ProjectEnvironment.objects.filter(pk=self.pk).values_list('scm_branch', flat=True).first() if self.pk else None
+            # Saving again is also a way to retry
+            needs_update = old_branch != self.scm_branch or self.status == 'failed'
+        super().save(*args, **kwargs)
+        if needs_update:
+            self.update_playbooks()
+
+    def update_playbooks(self):
+        """
+        Find out which playbooks are in the branch. This launches an update of only this branch,
+        because updating the project would also change the revision that other jobs are using.
+        """
+        if not self.project.scm_revision:
+            # The first update of the project also includes its environments
+            self._set_playbooks('never updated', [])
+        elif self.scm_branch == self.project.scm_branch:
+            self._set_playbooks('successful', self.project.playbook_files)
+        else:
+            self._set_playbooks('pending', [])
+            project_update = self.project.create_project_update(
+                _eager_fields={'job_type': 'run', 'job_tags': f'update_{self.project.scm_type}', 'scm_branch': self.scm_branch, 'scm_clean': True}
+            )
+            project_update.signal_start()
+
+    def record_update(self, playbooks):
+        """
+        Save the playbooks that were found by a project update, or None if it could not get the branch.
+        """
+        if playbooks is None:
+            self._set_playbooks('failed', [])
+        else:
+            self._set_playbooks('successful', playbooks)
+
+    def _set_playbooks(self, status, playbook_files):
+        # Does nothing if the branch was changed in the meantime, because that starts another update.
+        # Not a normal save because it is not something that a user changed.
+        if ProjectEnvironment.objects.filter(pk=self.pk, scm_branch=self.scm_branch).update(status=status, playbook_files=playbook_files):
+            self.status = status
+            self.playbook_files = playbook_files
+
+    def get_playbook_error(self, playbook, needs_update=False):
+        """
+        Reason why a job template with this playbook can not use the environment, or None.
+
+        If the branch was not updated successfully then it is only an error if needs_update is set.
+        """
+        names = {'playbook': playbook, 'branch': self.scm_branch, 'environment': self.name}
+        if self.status == 'successful':
+            if playbook in self.playbook_files:
+                return None
+            return _(
+                'Playbook {playbook} is not in branch {branch} of environment {environment}. If it was added recently, update the project and try again.'
+            ).format(**names)
+        if not needs_update:
+            return None
+        if self.status == 'failed':
+            return _(
+                'The last update of environment {environment} failed, so its playbooks are not known. Check that {branch} exists and update the project.'
+            ).format(**names)
+        return _('The playbooks of environment {environment} are not known yet. Wait for its project update, or start one, and try again.').format(**names)
 
     def get_absolute_url(self, request=None):
         return reverse('api:project_environment_detail', kwargs={'pk': self.pk}, request=request)

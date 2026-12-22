@@ -24,6 +24,17 @@ from awx.main.tasks.system import deep_copy_model_obj
 RRULE = 'DTSTART:20301202T000000Z RRULE:FREQ=DAILY;INTERVAL=1'
 
 
+@pytest.fixture(autouse=True)
+def known_playbooks():
+    """The environments of the tests have the same playbooks as the project"""
+
+    def update_playbooks(self):
+        self._set_playbooks('successful', ['helloworld.yml', 'alt-helloworld.yml'])
+
+    with mock.patch.object(ProjectEnvironment, 'update_playbooks', update_playbooks):
+        yield
+
+
 @pytest.fixture
 def prod_inventory(inventory_factory):
     return inventory_factory('prod-inv')

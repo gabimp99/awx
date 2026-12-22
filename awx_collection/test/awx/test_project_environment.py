@@ -11,6 +11,17 @@ from awx.main.models import Job, JobTemplate, Project, ProjectEnvironment, Sched
 RRULE = 'DTSTART;TZID=Zulu:20301202T034507 RRULE:FREQ=MONTHLY;INTERVAL=1'
 
 
+@pytest.fixture(autouse=True)
+def known_playbooks():
+    """Nothing runs the updates that get the playbooks of the branches"""
+
+    def update_playbooks(self):
+        self._set_playbooks('failed' if self.scm_branch == 'missing' else 'successful', ['helloworld.yml'])
+
+    with mock.patch.object(ProjectEnvironment, 'update_playbooks', update_playbooks):
+        yield
+
+
 @pytest.fixture
 def staging(project):
     return project.environments.create(name='staging', scm_branch='develop')
@@ -83,6 +94,29 @@ def test_project_environment_resources(run, project, inventory, machine_credenti
     run('project_environment', {'name': 'production', 'project': project.name, 'inventory': '', 'credentials': []})
     production.refresh_from_db()
     assert (production.inventory, production.credentials.count(), production.extra_vars_dict) == (None, 0, {'replicas': 5})
+
+
+@pytest.mark.django_db
+def test_locked(run, run_module, admin_user, project, inventory, production):
+    params = {'name': 'production', 'project': project.name, 'locked': True}
+    assert 'needs an inventory' in str(run_module('project_environment', params, admin_user)['response'])
+    params['inventory'] = inventory.name
+    run('project_environment', params)
+    run('project_environment', params, changed=False)
+    production.refresh_from_db()
+    assert production.locked is True
+
+
+@pytest.mark.django_db
+def test_wait_for_branch(run, run_module, admin_user, project):
+    params = {'name': 'qa', 'project': project.name, 'scm_branch': 'missing'}
+    result = run_module('project_environment', params, admin_user)
+    assert result['failed'] and 'Failed to update missing' in result['msg']
+
+    with mock.patch.object(ProjectEnvironment, 'update_playbooks', lambda self: self._set_playbooks('pending', [])):
+        result = run_module('project_environment', dict(params, scm_branch='slow', timeout=1, interval=0.4), admin_user)
+        assert result['failed'], result
+        run('project_environment', dict(params, scm_branch='slower', wait=False))
 
 
 @pytest.mark.django_db

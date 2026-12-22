@@ -1,6 +1,6 @@
 from contextlib import suppress
 
-from awxkit.api.mixins import DSAdapter, HasCreate
+from awxkit.api.mixins import DSAdapter, HasCreate, HasStatus
 from awxkit.api.pages import Inventory, Project
 from awxkit.api.resources import resources
 from awxkit.utils import random_title, set_payload_foreign_key_args, update_payload, PseudoNamespace
@@ -10,7 +10,7 @@ from . import base
 from . import page
 
 
-class ProjectEnvironment(HasCreate, base.Base):
+class ProjectEnvironment(HasCreate, HasStatus, base.Base):
     dependencies = [Project]
     optional_dependencies = [Inventory]
     NATURAL_KEY = ('project', 'name')
@@ -22,7 +22,7 @@ class ProjectEnvironment(HasCreate, base.Base):
             project=project.id,
             scm_branch=scm_branch or 'main',
         )
-        update_payload(payload, ('extra_vars', 'missing_resources'), kwargs)
+        update_payload(payload, ('extra_vars', 'missing_resources', 'locked'), kwargs)
         return set_payload_foreign_key_args(payload, ('inventory',), kwargs)
 
     def create_payload(self, name='', description='', project=Project, scm_branch='', **kwargs):

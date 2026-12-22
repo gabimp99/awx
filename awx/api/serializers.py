@@ -1649,7 +1649,7 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
 
     class Meta:
         model = ProjectEnvironment
-        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources')
+        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources', 'locked', 'status')
 
     def get_related(self, obj):
         res = super(ProjectEnvironmentSerializer, self).get_related(obj)
@@ -1657,6 +1657,7 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
         if obj.inventory_id:
             res['inventory'] = self.reverse('api:inventory_detail', kwargs={'pk': obj.inventory_id})
         res['credentials'] = self.reverse('api:project_environment_credentials_list', kwargs={'pk': obj.pk})
+        res['playbooks'] = self.reverse('api:project_environment_playbooks', kwargs={'pk': obj.pk})
         res['activity_stream'] = self.reverse('api:project_environment_activity_stream_list', kwargs={'pk': obj.pk})
         return res
 
@@ -1672,6 +1673,12 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
         if value and value.pending_deletion:
             raise serializers.ValidationError(_('The inventory is being deleted.'))
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if attrs.get('locked', getattr(self.instance, 'locked', False)) and not attrs.get('inventory', getattr(self.instance, 'inventory', None)):
+            raise serializers.ValidationError({'inventory': _('A locked environment needs an inventory.')})
+        return attrs
 
     def validate_project(self, value):
         if self.instance and value.pk != self.instance.project_id:
@@ -1696,6 +1703,18 @@ class ProjectPlaybooksSerializer(ProjectSerializer):
         ret = super(ProjectPlaybooksSerializer, self).data
         ret = ret.get('playbooks', [])
         return ReturnList(ret, serializer=self)
+
+
+class ProjectEnvironmentPlaybooksSerializer(ProjectEnvironmentSerializer):
+    playbooks = serializers.ReadOnlyField(source='playbook_files', help_text=_('Array of playbooks available in the branch of this environment.'))
+
+    class Meta:
+        model = ProjectEnvironment
+        fields = ('playbooks',)
+
+    @property
+    def data(self):
+        return ReturnList(super().data.get('playbooks', []), serializer=self)
 
 
 class ProjectInventoriesSerializer(ProjectSerializer):
@@ -3581,10 +3600,15 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
             )
             if not project:
                 raise serializers.ValidationError({'project': _('This field is required.')})
-            # The list of playbooks is only known for the default branch of the project
-            can_use_other_branch = bool(project.allow_override or project_environment or ask_project_environment_on_launch)
+            # The playbooks of other branches are not known, and the ones of the environment are validated below
+            can_use_other_branch = bool(project.allow_override or project_environment)
+            playbook_files = project.playbook_files
+            if ask_project_environment_on_launch and not can_use_other_branch:
+                environments = project.environments.all()
+                playbook_files = [*playbook_files, *(file for environment in environments for file in environment.playbook_files)]
+                can_use_other_branch = any(environment.status != 'successful' for environment in environments)
             playbook_not_found = bool(
-                (project and project.scm_type and (not can_use_other_branch) and playbook and force_str(playbook) not in project.playbook_files)
+                (project and project.scm_type and (not can_use_other_branch) and playbook and force_str(playbook) not in playbook_files)
                 or (project and not project.scm_type and playbook and force_str(playbook) not in project.playbooks)  # manual
             )
             if playbook_not_found:
@@ -3599,6 +3623,14 @@ class JobOptionsSerializer(LabelsListMixin, BaseSerializer):
                 raise serializers.ValidationError({'project_environment': _('Environment does not belong to the project.')})
             if project_environment and scm_branch:
                 raise serializers.ValidationError({'project_environment': _('Branch and project environment can not be used at the same time.')})
+            # Not when changing other fields, because the content of the branch could have changed since then
+            is_playbook_or_environment_new = self.instance is None or (
+                (project_environment, playbook) != (self.instance.project_environment, self.instance.playbook)
+            )
+            if project_environment and is_playbook_or_environment_new:
+                playbook_error = project_environment.get_playbook_error(force_str(playbook), needs_update=True)
+                if playbook_error:
+                    raise serializers.ValidationError({'project_environment': playbook_error})
 
         ret = super(JobOptionsSerializer, self).validate(attrs)
         return ret
@@ -5038,6 +5070,14 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             'ask_instance_groups_on_launch',
         )
 
+    def to_representation(self, obj):
+        ret = super().to_representation(obj)
+        environment = getattr(obj, 'project_environment', None)
+        if environment and environment.locked:
+            for field_name in environment.LOCKED_FIELDS:
+                ret[f'ask_{field_name}_on_launch'] = False
+        return ret
+
     def get_credential_needed_to_start(self, obj):
         return False
 
@@ -5412,6 +5452,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
 
         jobs_object = self.get_objectified_jobs(attrs, key_to_obj_map)
         self.check_project_environments_permission(jobs_object)
+        self.check_project_environments(jobs_object)
 
         attrs['jobs'] = jobs_object
         if 'extra_vars' in attrs:
@@ -5431,6 +5472,22 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
             raise serializers.ValidationError(
                 _("You don't have use permission on the inventory and credentials of Project Environments {not_allowed}").format(not_allowed=not_allowed)
             )
+
+    def check_project_environments(self, jobs):
+        """
+        Workflow nodes ignore what their job template does not accept, but it is better to know before launching.
+        """
+        errors = {}
+        for job in jobs:
+            template = job['unified_job_template']
+            prompts = {key: job[key] for key in ('project_environment', *ProjectEnvironment.LOCKED_FIELDS) if key in job}
+            if isinstance(template, JobTemplate) and template.get_launch_environment(prompts):
+                job_errors = template._accept_or_ignore_job_kwargs(_exclude_errors=['prompts', 'required'], **prompts)[2]
+                job_errors.pop('variables_needed_to_start', None)
+                if job_errors:
+                    errors[job['identifier']] = job_errors
+        if errors:
+            raise serializers.ValidationError({'jobs': errors})
 
     def check_list_permission(self, model, id_list, action=None):
         if not id_list:

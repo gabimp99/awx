@@ -67,6 +67,26 @@ options:
         - The controller sets this in the environments whose inventory or credentials are deleted, and then they can not be used.
         - Set it to C(false) to use the environment again. This is the default if I(inventory) or I(credentials) are specified.
       type: bool
+    locked:
+      description:
+        - Always run this environment on its inventory and with its branch, so another inventory or branch can not be provided on launch.
+        - Requires an inventory in the environment.
+      type: bool
+    wait:
+      description:
+        - Wait until the controller knows which playbooks are in the branch, which happens after creating the environment or changing its branch.
+        - Job templates can not use the environment by default until then. The module fails if the branch can not be updated.
+      default: True
+      type: bool
+    interval:
+      description:
+        - The interval in seconds to request an update from the controller while waiting.
+      default: 2
+      type: float
+    timeout:
+      description:
+        - Maximum time in seconds to wait. If not specified, it waits until the update finishes.
+      type: int
     state:
       description:
         - Desired state of the resource.
@@ -90,6 +110,7 @@ EXAMPLES = '''
     project: "Demo"
     scm_branch: "v1.4.0"
     inventory: "Production servers"
+    locked: true
     credentials:
       - "Production SSH key"
     extra_vars:
@@ -98,8 +119,23 @@ EXAMPLES = '''
 
 
 import json
+import time
 
 from ..module_utils.controller_api import ControllerAPIModule
+
+
+def wait_for_branch(module, environment):
+    """The controller updates the branch after creating the environment or changing its branch"""
+    timeout = module.params.get('timeout')
+    start = time.time()
+    while environment['status'] == 'pending':
+        if timeout and time.time() - start > timeout:
+            module.fail_json(msg="Timed out waiting for the update of environment {0}".format(environment['name']))
+        time.sleep(module.params.get('interval'))
+        environment = module.get_endpoint(environment['url'])['json']
+    if environment['status'] == 'failed':
+        module.fail_json(msg="Failed to update {0}, the branch of environment {1}".format(environment['scm_branch'], environment['name']))
+    module.exit_json(**module.json_output)
 
 
 def main():
@@ -114,6 +150,10 @@ def main():
         credentials=dict(type='list', elements='str'),
         extra_vars=dict(type='dict'),
         missing_resources=dict(type='bool'),
+        locked=dict(type='bool'),
+        wait=dict(type='bool', default=True),
+        interval=dict(type='float', default=2.0),
+        timeout=dict(type='int'),
         state=dict(choices=['present', 'absent', 'exists'], default='present'),
     )
 
@@ -140,7 +180,7 @@ def main():
         'name': new_name if new_name else (module.get_item_name(existing_item) if existing_item else name),
         'project': project_id,
     }
-    for field_name in ('description', 'scm_branch'):
+    for field_name in ('description', 'scm_branch', 'locked'):
         field_val = module.params.get(field_name)
         if field_val is not None:
             new_fields[field_name] = field_val
@@ -163,9 +203,17 @@ def main():
     if missing_resources is not None:
         new_fields['missing_resources'] = missing_resources
 
+    on_change = wait_for_branch if module.params.get('wait') else None
+
     # If the state was present and we can let the module build or update the existing item, this will return on its own
     module.create_or_update_if_needed(
-        existing_item, new_fields, endpoint='project_environments', item_type='project_environment', associations=associations
+        existing_item,
+        new_fields,
+        endpoint='project_environments',
+        item_type='project_environment',
+        associations=associations,
+        on_create=on_change,
+        on_update=on_change,
     )
 
 

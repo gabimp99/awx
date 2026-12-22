@@ -57,6 +57,17 @@ def launch(post):
     return rf
 
 
+@pytest.fixture(autouse=True)
+def known_playbooks(project):
+    """The environments of the tests have the same playbooks as the project"""
+
+    def update_playbooks(self):
+        self._set_playbooks('successful', ['helloworld.yml', 'alt-helloworld.yml'])
+
+    with mock.patch.object(ProjectEnvironment, 'update_playbooks', update_playbooks):
+        yield
+
+
 def detail_url(env):
     return reverse('api:project_environment_detail', kwargs={'pk': env.pk})
 
@@ -200,12 +211,9 @@ class TestJobTemplateFields:
     def test_set_without_allow_override(self, patch, project, inventory, production, admin_user):
         jt = JobTemplate.objects.create(name='plain', project=project, inventory=inventory, playbook='helloworld.yml')
         url = reverse('api:job_template_detail', kwargs={'pk': jt.pk})
-        assert 'playbook' in patch(url, {'playbook': 'only_in_v1.4.0.yml'}, admin_user, expect=400).data
         r = patch(url, {'project_environment': production.pk, 'ask_project_environment_on_launch': True}, admin_user, expect=200)
         assert r.data['summary_fields']['project_environment'] == {'id': production.pk, 'name': 'production', 'description': '', 'scm_branch': 'v1.4.0'}
         assert r.data['related']['project_environment'] == detail_url(production)
-        # playbooks are only known for the default branch
-        patch(url, {'playbook': 'only_in_v1.4.0.yml'}, admin_user, expect=200)
 
     def test_environment_of_other_project(self, patch, env_jt, foreign_env, admin_user):
         url = reverse('api:job_template_detail', kwargs={'pk': env_jt.pk})

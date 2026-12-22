@@ -6,15 +6,20 @@ import codecs
 import re
 import os
 import logging
+import posixpath
 from configparser import ConfigParser
 
 # Django
 from django.utils.encoding import smart_str
 
+# GitPython
+import git
+from gitdb.exc import BadName
+
 logger = logging.getLogger('awx.main.utils.ansible')
 
 
-__all__ = ['skip_directory', 'could_be_playbook', 'could_be_inventory']
+__all__ = ['skip_directory', 'could_be_playbook', 'could_be_inventory', 'get_playbooks_from_git']
 
 
 valid_playbook_re = re.compile(r'^\s*?-?\s*?(?:hosts|(ansible\.builtin\.)?include|(ansible\.builtin\.)?import_playbook):\s*?.*?$')
@@ -39,30 +44,97 @@ def skip_directory(relative_directory_path):
     return False
 
 
+def looks_like_playbook(lines):
+    # Filter files that do not have either hosts or top-level
+    # includes. Use regex to allow files with invalid YAML to
+    # show up.
+    for n, line in enumerate(lines):
+        if valid_playbook_re.match(line):
+            return True
+        # Any YAML file can also be encrypted with vault;
+        # allow these to be used as the main playbook.
+        elif n == 0 and line.startswith('$ANSIBLE_VAULT;'):
+            return True
+    return False
+
+
 def could_be_playbook(project_path, dir_path, filename):
     if os.path.splitext(filename)[-1] not in ['.yml', '.yaml']:
         return None
     playbook_path = os.path.join(dir_path, filename)
-    # Filter files that do not have either hosts or top-level
-    # includes. Use regex to allow files with invalid YAML to
-    # show up.
-    matched = False
     try:
         with codecs.open(playbook_path, 'r', encoding='utf-8', errors='ignore') as f:
-            for n, line in enumerate(f):
-                if valid_playbook_re.match(line):
-                    matched = True
-                    break
-                # Any YAML file can also be encrypted with vault;
-                # allow these to be used as the main playbook.
-                elif n == 0 and line.startswith('$ANSIBLE_VAULT;'):
-                    matched = True
-                    break
+            if not looks_like_playbook(f):
+                return None
     except IOError:
         return None
-    if not matched:
-        return None
     return os.path.relpath(playbook_path, smart_str(project_path))
+
+
+def _get_git_commit(repo, reference):
+    # Same order as the git module of Ansible. Local branches are not considered
+    # because they can be leftovers of previous updates.
+    candidates = [f'refs/remotes/origin/{reference}', f'refs/tags/{reference}']
+    if reference.startswith('refs/') or re.fullmatch(r'[0-9a-fA-F]{4,64}', reference):
+        candidates.append(reference)
+    for candidate in candidates:
+        try:
+            return repo.commit(candidate)
+        except (BadName, ValueError, git.GitCommandError):
+            continue
+    return None
+
+
+def _follow_git_link(tree, item):
+    """
+    Returns the file or directory that a symbolic link points to, or None if it is not in the repository.
+    """
+    for _ in range(5):  # it could be a loop
+        if item.type != 'blob' or item.mode != item.link_mode:
+            return item
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(item.path), item.data_stream.read().decode('utf-8', errors='ignore')))
+        try:
+            item = tree if target == '.' else tree / target
+        except KeyError:
+            break
+    return None
+
+
+def get_playbooks_from_git(project_path, reference, submodule_playbooks=(), follow_links=False):
+    """
+    List the playbooks of a branch, tag or commit that was already fetched, without
+    checking it out. Returns None if it does not exist.
+
+    The content of submodules is not in the repository, so for those the best guess is
+    to use the ones in submodule_playbooks, which are the ones that are checked out.
+
+    Playbooks that are links are always included, follow_links is for links to directories.
+    """
+    results = []
+
+    def add_playbook(tree, item, path):
+        if posixpath.splitext(path)[-1] in ('.yml', '.yaml') and not skip_directory(posixpath.dirname(path)):
+            target = _follow_git_link(tree, item)
+            if target is not None and target.type == 'blob':
+                if looks_like_playbook(target.data_stream.read().decode('utf-8', errors='ignore').splitlines()):
+                    results.append(smart_str(path))
+
+    with git.Repo(smart_str(project_path)) as repo:
+        commit = _get_git_commit(repo, reference)
+        if commit is None:
+            return None
+        for item in commit.tree.traverse():
+            if item.type == 'submodule':
+                results.extend(playbook for playbook in submodule_playbooks if playbook.startswith(f'{item.path}/'))
+            elif item.type == 'blob':
+                add_playbook(commit.tree, item, item.path)
+                if follow_links and item.mode == item.link_mode:
+                    directory = _follow_git_link(commit.tree, item)
+                    if directory is not None and directory.type == 'tree':
+                        for child in directory.traverse():
+                            if child.type == 'blob':
+                                add_playbook(commit.tree, child, posixpath.join(item.path, posixpath.relpath(child.path, directory.path or '.')))
+    return sorted(results, key=lambda x: x.lower())
 
 
 def could_be_inventory(project_path, dir_path, filename):

@@ -1155,6 +1155,12 @@ class ProjectEnvironmentDetail(RetrieveUpdateDestroyAPIView):
         super().perform_destroy(instance, check_permission=False)
 
 
+class ProjectEnvironmentPlaybooks(RetrieveAPIView):
+    model = models.ProjectEnvironment
+    serializer_class = serializers.ProjectEnvironmentPlaybooksSerializer
+    resource_purpose = 'playbooks of a project environment'
+
+
 class ProjectEnvironmentCredentialsList(SubListAttachDetachAPIView):
     model = models.Credential
     serializer_class = serializers.CredentialSerializer

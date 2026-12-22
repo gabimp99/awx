@@ -301,10 +301,12 @@ class ApiV2(base.Base):
                             else:
                                 raise
                     changed = True
-                    if asset['natural_key']['type'] == 'project':
+                    is_pending_environment = asset['natural_key']['type'] == 'project_environment' and _page['status'] == 'pending'
+                    if asset['natural_key']['type'] == 'project' or is_pending_environment:
                         # When creating a project, we need to wait for its
                         # first project update to finish so that associated
-                        # JTs have valid options for playbook names
+                        # JTs have valid options for playbook names. The same
+                        # applies to the branches of its environments.
                         try:
                             _page.wait_until_completed(timeout=300)
                         except AssertionError:

@@ -77,7 +77,7 @@ from awx.main.tasks.receptor import AWXReceptorJob
 from awx.main.tasks.facts import start_fact_cache, finish_fact_cache
 from awx.main.tasks.system import update_smart_memberships_for_inventory, update_inventory_computed_fields, events_processed_hook
 from awx.main.exceptions import AwxTaskError, PolicyEvaluationError, PostRunError, ReceptorNodeNotFound
-from awx.main.utils.ansible import read_ansible_config
+from awx.main.utils.ansible import get_playbooks_from_git, read_ansible_config
 from awx.main.utils.safe_yaml import safe_dump, sanitize_jinja
 from awx.main.utils.common import (
     update_scm_url,
@@ -1914,6 +1914,9 @@ class RunProjectUpdate(BaseTask):
                 self._sync_requirements_cache(base_path, cache_path)
             elif os.path.exists(stage_path):
                 shutil.rmtree(stage_path)  # cannot trust content update produced
+
+            # Needs the lock, because the branch is what is checked out now
+            self.save_environments_of_branch(instance, status)
         finally:
             if instance.launch_type != 'sync':
                 self.release_lock(instance.project)
@@ -1928,6 +1931,52 @@ class RunProjectUpdate(BaseTask):
             p.playbook_files = p.playbooks
             p.inventory_files = p.inventories
             p.save(update_fields=['scm_revision', 'playbook_files', 'inventory_files'])
+            if status == 'successful':
+                self.save_environments(p)
+
+    @staticmethod
+    def save_environments_of_branch(instance, status):
+        """
+        After updating a single branch, save the playbooks of the environments that use it.
+        """
+        if instance.job_type != 'run' or not instance.branch_override or f'update_{instance.scm_type}' not in instance.job_tags.split(','):
+            return
+        if status == 'canceled' and instance.launch_type == 'sync':
+            return  # the job was canceled, which says nothing about the branch
+        environments = instance.project.environments.filter(scm_branch=instance.scm_branch)
+        if environments:
+            playbooks = instance.project.playbooks if status == 'successful' else None
+            for environment in environments:
+                environment.record_update(playbooks)
+
+    @staticmethod
+    def save_environments(project):
+        """
+        After updating the project, save the playbooks of its environments. A problem in one of
+        them, such as a branch that was deleted, only affects that one.
+        """
+        for environment in project.environments.all():
+            if environment.scm_branch == project.scm_branch:
+                environment.record_update(project.playbook_files)
+                continue
+            playbooks = None
+            if project.scm_type == 'git':
+                try:
+                    playbooks = get_playbooks_from_git(
+                        project.get_project_path(),
+                        environment.scm_branch,
+                        submodule_playbooks=project.playbook_files,
+                        follow_links=settings.AWX_SHOW_PLAYBOOK_LINKS,
+                    )
+                except Exception:
+                    logger.exception(f'Failed to get the playbooks of environment {environment.pk} of project {project.pk}')
+                # All of the branches and tags were fetched, but not others such as refs/pull/1/head
+                if playbooks is not None or not environment.scm_branch.startswith('refs/'):
+                    environment.record_update(playbooks)
+                    continue
+            # The rest is not in what was updated, for example svn does not have a local copy of other revisions
+            if environment.status == 'never updated':
+                environment.update_playbooks()
 
     def build_execution_environment_params(self, instance, private_data_dir):
         if settings.IS_K8S:

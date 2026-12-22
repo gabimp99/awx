@@ -63,6 +63,7 @@ ignore_parameters = ['state', 'new_name', 'update_secrets', 'copy_from', 'is_int
 no_api_parameter_ok = {
     # The wait is for whether or not to wait for a project update on change
     'project': ['wait', 'interval', 'update_project'],
+    'project_environment': ['wait', 'interval', 'timeout'],
     # /survey spec is now how we handle associations
     # We take an organization here to help with the lookups only
     'job_template': ['survey_spec', 'organization'],
