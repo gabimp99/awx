@@ -1837,6 +1837,7 @@ class InventorySerializer(CleanTextMixin, LabelsListMixin, BaseSerializerWithVar
             'inventory_sources_with_failures',
             'pending_deletion',
             'prevent_instance_group_fallback',
+            'locked',
             'opa_query_path',
         )
 
@@ -1855,6 +1856,7 @@ class InventorySerializer(CleanTextMixin, LabelsListMixin, BaseSerializerWithVar
                 instance_groups=self.reverse('api:inventory_instance_groups_list', kwargs={'pk': obj.pk}),
                 copy=self.reverse('api:inventory_copy', kwargs={'pk': obj.pk}),
                 labels=self.reverse('api:inventory_label_list', kwargs={'pk': obj.pk}),
+                allowed_environments=self.reverse('api:inventory_allowed_environments_list', kwargs={'pk': obj.pk}),
             )
         )
         if obj.kind in ('', 'constructed'):
@@ -3989,6 +3991,13 @@ class JobRelaunchSerializer(BaseSerializer):
             raise serializers.ValidationError(dict(errors=[_("Job Template Project is missing or undefined.")]))
         if obj.inventory is None or obj.inventory.pending_deletion:
             raise serializers.ValidationError(dict(errors=[_("Job Template Inventory is missing or undefined.")]))
+        prompts = obj.launch_prompts()
+        if obj.job_template and prompts is not None:
+            locked_error = obj.job_template.get_locked_inventory_error(prompts)
+        else:
+            locked_error = obj.inventory.get_environment_error(obj.project_environment, obj.scm_branch)
+        if locked_error:
+            raise serializers.ValidationError(dict(errors=[locked_error]))
         attrs = super(JobRelaunchSerializer, self).validate(attrs)
         return attrs
 
@@ -4577,6 +4586,12 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
             # Only perform validation of prompts if prompts fields are provided
             errors = {}
 
+        if prompts_to_validate is not None and isinstance(ujt, JobTemplate) and 'inventory' not in errors:
+            # What was not in the request also determines if a locked inventory can be used
+            locked_error = self.get_locked_inventory_error(ujt, mock_obj.prompts_dict())
+            if locked_error:
+                errors['inventory'] = locked_error
+
         # Remove all unprocessed $encrypted$ strings, indicating default usage
         if 'extra_data' in attrs and password_dict:
             for key, value in attrs['extra_data'].copy().items():
@@ -4598,6 +4613,9 @@ class LaunchConfigurationBaseSerializer(BaseSerializer):
             attrs['char_prompts'] = mock_obj.char_prompts
 
         return attrs
+
+    def get_locked_inventory_error(self, template, prompts):
+        return template.get_locked_inventory_error(template._accept_or_ignore_job_kwargs(**prompts)[0])
 
 
 class WorkflowJobTemplateNodeSerializer(PromptFieldCleanTextMixin, LaunchConfigurationBaseSerializer):
@@ -4666,6 +4684,12 @@ class WorkflowJobTemplateNodeSerializer(PromptFieldCleanTextMixin, LaunchConfigu
         if isinstance(obj.unified_job_template, WorkflowApprovalTemplate):
             summary_fields['unified_job_template']['timeout'] = obj.unified_job_template.timeout
         return summary_fields
+
+    def get_locked_inventory_error(self, template, prompts):
+        environment = template.get_launch_environment(prompts)
+        if template.ask_inventory_on_launch and not prompts.get('inventory') and not (environment and environment.locked):
+            return None  # the workflow may provide another inventory
+        return super().get_locked_inventory_error(template, prompts)
 
 
 class WorkflowJobNodeSerializer(PromptFieldCleanTextMixin, LaunchConfigurationBaseSerializer):
@@ -5150,6 +5174,10 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             errors['inventory'] = _("The inventory associated with this Job Template is being deleted.")
         elif 'inventory' in accepted and accepted['inventory'].pending_deletion:
             errors['inventory'] = _("The provided inventory is being deleted.")
+        elif 'inventory' not in errors:
+            locked_error = template.get_locked_inventory_error(accepted)
+            if locked_error:
+                errors['inventory'] = locked_error
 
         # Prohibit providing multiple credentials of the same CredentialType.kind
         # or multiples of same vault id
@@ -5453,6 +5481,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
         jobs_object = self.get_objectified_jobs(attrs, key_to_obj_map)
         self.check_project_environments_permission(jobs_object)
         self.check_project_environments(jobs_object)
+        self.check_locked_inventories(jobs_object, attrs)
 
         attrs['jobs'] = jobs_object
         if 'extra_vars' in attrs:
@@ -5486,6 +5515,22 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
                 job_errors.pop('variables_needed_to_start', None)
                 if job_errors:
                     errors[job['identifier']] = job_errors
+        if errors:
+            raise serializers.ValidationError({'jobs': errors})
+
+    def check_locked_inventories(self, jobs, attrs):
+        if not Inventory.objects.filter(locked=True).exists():
+            return
+        errors = {}
+        for job in jobs:
+            template = job['unified_job_template']
+            if not isinstance(template, JobTemplate):
+                continue
+            # The ones provided for all of the jobs have precedence
+            prompts = {key: source[key] for source in (job, attrs) for key in ('project_environment', 'inventory', 'scm_branch') if source.get(key)}
+            locked_error = template.get_locked_inventory_error(template._accept_or_ignore_job_kwargs(**prompts)[0])
+            if locked_error:
+                errors[job['identifier']] = {'inventory': locked_error}
         if errors:
             raise serializers.ValidationError({'jobs': errors})
 

@@ -11,4 +11,5 @@ summary: >-
   template can run on any of the environments of its project. The environment can also be
   provided on launch, in schedules, in workflow nodes and in bulk job launch.
   Its branch has to have the playbook of the job template. Locked environments
-  do not accept another inventory or branch.
+  do not accept another inventory or branch, and locked inventories only accept jobs of
+  their allowed environments (/api/v2/inventories/{id}/allowed_environments/).

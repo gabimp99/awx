@@ -29,6 +29,7 @@ the container images that jobs run in.
 | `/api/v2/project_environments/N/`     | View, edit and delete an environment           |
 | `/api/v2/project_environments/N/credentials/` | List, attach and detach its credentials |
 | `/api/v2/project_environments/N/playbooks/`   | List the playbooks of its branch        |
+| `/api/v2/inventories/N/allowed_environments/` | List, attach and detach the environments that a [locked inventory](#locked-inventories) accepts |
 
 ### Use in Job Templates
 
@@ -98,7 +99,43 @@ of the code only runs on the machines it is meant for. A locked environment need
 
 This limits what can run in the environment, but it does not reserve the inventory. A Job
 Template that does not use the environment can still use the same inventory, if the user has
-the `use` role on it.
+the `use` role on it. Lock the inventory to prevent that.
+
+### Locked Inventories
+
+Set `locked` in an inventory to choose which versions of the code can run on its hosts. It then
+only accepts jobs of the environments in its list, which can be from several projects:
+
+```
+PATCH /api/v2/inventories/7/
+{"locked": true}
+POST /api/v2/inventories/7/allowed_environments/
+{"id": 42}
+```
+
+ - Jobs without an environment, of an environment that is not in the list, or with a `scm_branch`
+   that is not the one of the environment are rejected on launch and relaunch, in schedules, in
+   workflow nodes and in bulk job launch.
+ - It is checked again when the job starts. What can not be validated before fails then, without
+   running anything. This applies to the inventory of a workflow, webhooks, provisioning callbacks,
+   and to schedules, nodes and jobs that already existed when the inventory was locked.
+ - It also protects the hosts of the inventory when they are used through a smart or constructed
+   inventory. If these have hosts of several locked inventories, then all of them have to allow the environment.
+ - Only the admins of the inventory can lock it or change the list, and they need to be able to see the
+   environment. The `use` role on the inventory or being an admin of the project is not enough.
+ - A locked inventory with an empty list does not accept any job. This is also what happens when its
+   environments are deleted.
+ - Copies of the inventory are also locked, with the same list.
+
+The usual configuration for production is to lock both: the environment, so that it does not run
+anywhere else, and the inventory, so that nothing else runs on it.
+
+It does not apply to:
+
+ - Ad hoc commands, because they do not run code of a project. They need the `adhoc` role on the inventory.
+ - Inventory updates.
+ - Hosts with the same name that were added by hand to another inventory.
+ - Editing the environment. Project admins can still change its branch, which is how a release is promoted.
 
 ### Playbooks and Project Updates
 

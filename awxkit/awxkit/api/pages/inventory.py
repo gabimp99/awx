@@ -57,7 +57,7 @@ class Inventory(HasCopy, HasCreate, HasInstanceGroups, HasVariables, base.Base):
             organization=organization.id,
         )
 
-        optional_fields = ('host_filter', 'kind', 'variables', 'prevent_instance_group_fallback')
+        optional_fields = ('host_filter', 'kind', 'variables', 'prevent_instance_group_fallback', 'locked')
 
         update_payload(payload, optional_fields, kwargs)
 
@@ -85,6 +85,14 @@ class Inventory(HasCopy, HasCreate, HasInstanceGroups, HasVariables, base.Base):
         with suppress(exc.NoContent):
             self.related.hosts.post(host)
         return host
+
+    def add_allowed_environment(self, project_environment):
+        with suppress(exc.NoContent):
+            self.related.allowed_environments.post(dict(id=project_environment.id))
+
+    def remove_allowed_environment(self, project_environment):
+        with suppress(exc.NoContent):
+            self.related.allowed_environments.post(dict(id=project_environment.id, disassociate=True))
 
     def wait_until_deleted(self):
         def _wait():

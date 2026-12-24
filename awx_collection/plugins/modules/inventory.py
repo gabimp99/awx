@@ -74,6 +74,27 @@ options:
       description:
         - Prevent falling back to instance groups set on the organization
       type: bool
+    locked:
+      description:
+        - Only accept jobs of the environments in C(allowed_environments), running the branch of the environment.
+      type: bool
+    allowed_environments:
+      description:
+        - List of project environments that can use this inventory while it is locked. This replaces the current list.
+        - Use an empty list to remove all of them, so that no job can use the inventory while it is locked.
+      type: list
+      elements: dict
+      suboptions:
+        name:
+          description:
+            - Name or ID of the environment.
+          required: True
+          type: str
+        project:
+          description:
+            - Name, ID, or named URL of the project of the environment.
+          required: True
+          type: str
     state:
       description:
         - Desired state of the resource.
@@ -99,6 +120,16 @@ EXAMPLES = '''
     copy_from: Default Inventory
     description: "Our Foo Cloud Servers"
     organization: Foo
+    state: present
+
+- name: Only accept jobs of the production environment of a project
+  inventory:
+    name: "Production servers"
+    organization: "Bar Org"
+    locked: true
+    allowed_environments:
+      - name: "Production"
+        project: "Web shop"
     state: present
 
 # You can create and modify constructed inventories by creating an inventory
@@ -149,6 +180,8 @@ def main():
         host_filter=dict(),
         instance_groups=dict(type="list", elements='str'),
         prevent_instance_group_fallback=dict(type='bool'),
+        locked=dict(type='bool'),
+        allowed_environments=dict(type='list', elements='dict', options=dict(name=dict(required=True), project=dict(required=True))),
         state=dict(choices=['present', 'absent', 'exists'], default='present'),
         input_inventories=dict(type='list', elements='str'),
     )
@@ -199,6 +232,8 @@ def main():
     }
     if prevent_instance_group_fallback is not None:
         inventory_fields['prevent_instance_group_fallback'] = prevent_instance_group_fallback
+    if module.params.get('locked') is not None:
+        inventory_fields['locked'] = module.params.get('locked')
     if description is not None:
         inventory_fields['description'] = description
     if variables is not None:
@@ -211,6 +246,12 @@ def main():
         association_fields['instance_groups'] = []
         for item in instance_group_names:
             association_fields['instance_groups'].append(module.resolve_name_to_id('instance_groups', item))
+
+    allowed_environments = module.params.get('allowed_environments')
+    if allowed_environments is not None:
+        association_fields['allowed_environments'] = [
+            module.resolve_project_environment(item['name'], {'project': module.resolve_name_to_id('projects', item['project'])}) for item in allowed_environments
+        ]
 
     # We need to perform a check to make sure you are not trying to convert a regular inventory into a smart one.
     if inventory and inventory['kind'] == '' and inventory_fields['kind'] == 'smart':

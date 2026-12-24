@@ -17,7 +17,7 @@ from rest_framework import status
 from rest_framework import serializers
 
 # AWX
-from awx.main.models import ActivityStream, Inventory, JobTemplate, Role, User, InstanceGroup, InventoryUpdateEvent, InventoryUpdate
+from awx.main.models import ActivityStream, Inventory, JobTemplate, ProjectEnvironment, Role, User, InstanceGroup, InventoryUpdateEvent, InventoryUpdate
 
 from ansible_base.lib.utils.schema import extend_schema_if_available
 from ansible_base.lib.utils.views.deprecation import deprecated
@@ -41,6 +41,7 @@ from awx.api.serializers import (
     InstanceGroupSerializer,
     InventoryUpdateEventSerializer,
     JobTemplateSerializer,
+    ProjectEnvironmentSerializer,
 )
 from awx.api.views.mixin import RelatedJobsPreventDeleteMixin
 
@@ -196,6 +197,14 @@ class InventoryJobTemplateList(SubListAPIView):
 class InventoryLabelList(LabelSubListCreateAttachDetachView):
     parent_model = Inventory
     resource_purpose = 'labels of an inventory'
+
+
+class InventoryAllowedEnvironmentsList(SubListAttachDetachAPIView):
+    model = ProjectEnvironment
+    serializer_class = ProjectEnvironmentSerializer
+    parent_model = Inventory
+    relationship = 'allowed_environments'
+    resource_purpose = 'project environments that can use a locked inventory'
 
 
 class InventoryCopy(CopyAPIView):

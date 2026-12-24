@@ -81,6 +81,7 @@ def job_template_with_credentials():
 def test_pre_post_run_hook_facts(mock_create_partition, mock_facts_settings, private_data_dir, execution_environment):
     # Create mocked inventory and host queryset
     inventory = mock.MagicMock(spec=Inventory, pk=1, kind='')
+    inventory.get_environment_error.return_value = None
     host1 = mock.MagicMock(spec=Host, id=1, name='host1', ansible_facts={"a": 1, "b": 2}, ansible_facts_modified=now(), inventory=inventory)
     host2 = mock.MagicMock(spec=Host, id=2, name='host2', ansible_facts={"a": 1, "b": 2}, ansible_facts_modified=now(), inventory=inventory)
 
@@ -148,6 +149,7 @@ def test_pre_post_run_hook_facts_deleted_sliced(
 ):
     # Fully mocked inventory
     mock_inventory = mock.MagicMock(spec=Inventory, pk=1, kind='')
+    mock_inventory.get_environment_error.return_value = None
 
     # Create 999 mocked Host instances
     hosts = []

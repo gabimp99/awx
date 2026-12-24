@@ -1454,6 +1454,13 @@ class RunJob(SourceControlMixin, BaseTask):
             self.update_model(job.pk, status='error', job_explanation=error)
             raise RuntimeError(error)
 
+        # Checked here for everything that is not validated before, and because it can be locked while the job waits
+        error = job.inventory.get_environment_error(job.project_environment, job.scm_branch)
+        if error:
+            error = _('Job could not start. {}').format(error)
+            self.update_model(job.pk, status='failed', job_explanation=error)
+            raise RuntimeError(error)
+
         if job.inventory.kind == 'smart':
             # cache smart inventory memberships so that the host_filter query is not
             # ran inside of the event saving code

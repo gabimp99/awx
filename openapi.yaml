@@ -6844,6 +6844,94 @@ paths:
           description: ''
       x-ai-description: Run an ad hoc command against all hosts in an inventory. Executes
         a single Ansible module without a playbook.
+  /api/v2/inventories/{id}/allowed_environments/:
+    get:
+      operationId: inventories_allowed_environments_list
+      description: Derived version of SubListCreateAttachDetachAPIView that prohibits
+        creation
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      - in: query
+        name: order
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - in: query
+        name: order_by
+        schema:
+          type: string
+        description: Order results by field name. Prefix with '-' for descending order.
+          Supports comma-separated values for multiple fields.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: role_level
+        schema:
+          type: string
+        description: Filter by role level for RBAC
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: type
+        schema:
+          type: string
+        description: Filter by object type. Supports comma-separated values for multiple
+          types.
+      tags:
+      - inventories
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectEnvironmentList'
+          description: ''
+    post:
+      operationId: inventories_allowed_environments_create
+      description: Derived version of SubListCreateAttachDetachAPIView that prohibits
+        creation
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - inventories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectEnvironmentRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectEnvironment'
+          description: ''
   /api/v2/inventories/{id}/copy/:
     get:
       operationId: inventories_copy_retrieve
@@ -25599,6 +25687,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true
@@ -25657,6 +25752,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true
@@ -27231,6 +27333,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true
@@ -27288,6 +27397,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true
@@ -32140,6 +32256,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true
@@ -32546,6 +32669,13 @@ components:
             instance groups to the list of preferred instances groups to run associated
             job templates on.If this setting is enabled and you provided an empty
             list, the global instance groups will be applied.
+        locked:
+          type: boolean
+          nullable: true
+          default: false
+          description: Only accept jobs of the allowed environments, running the branch
+            of the environment. This also applies to the hosts of this inventory when
+            they are used through a smart or constructed inventory.
         opa_query_path:
           type: string
           nullable: true

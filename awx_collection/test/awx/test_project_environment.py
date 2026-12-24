@@ -108,6 +108,21 @@ def test_locked(run, run_module, admin_user, project, inventory, production):
 
 
 @pytest.mark.django_db
+def test_locked_inventory(run, run_module, admin_user, project, inventory, production):
+    base = {'name': inventory.name, 'organization': inventory.organization.name}
+    allowed = {'allowed_environments': [{'name': 'production', 'project': project.name}]}
+    run('inventory', dict(base, locked=True, **allowed))
+    inventory.refresh_from_db()
+    assert inventory.locked is True and list(inventory.allowed_environments.all()) == [production]
+    run('inventory', dict(base, locked=True, **allowed), changed=False)
+    run('inventory', dict(base, description=inventory.description), changed=False)
+    run('inventory', dict(base, allowed_environments=[]))
+    assert inventory.allowed_environments.count() == 0
+    result = run_module('inventory', dict(base, allowed_environments=[{'name': 'missing', 'project': project.name}]), admin_user)
+    assert result['failed']
+
+
+@pytest.mark.django_db
 def test_wait_for_branch(run, run_module, admin_user, project):
     params = {'name': 'qa', 'project': project.name, 'scm_branch': 'missing'}
     result = run_module('project_environment', params, admin_user)

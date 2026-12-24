@@ -383,6 +383,22 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
             return environment.inventory
         return self.inventory
 
+    def get_locked_inventory_error(self, prompts):
+        """
+        Reason why the inventory that a job would use does not accept it, or None.
+        Takes the prompts that were accepted.
+        """
+        Inventory = self._meta.get_field('inventory').related_model
+        if not Inventory.objects.filter(locked=True).exists():
+            return None
+        environment = self.get_launch_environment(prompts)
+        if environment and environment.locked:
+            prompts = {key: value for key, value in prompts.items() if key not in environment.LOCKED_FIELDS}
+        inventory = prompts.get('inventory') or self.get_default_inventory(prompts)
+        if inventory is None:
+            return None
+        return inventory.get_environment_error(environment, prompts.get('scm_branch') or (environment.scm_branch if environment else ''))
+
     def get_default_credentials(self, prompts=None):
         """
         Credentials to use if none are provided on launch. The ones of the

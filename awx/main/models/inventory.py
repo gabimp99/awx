@@ -76,7 +76,7 @@ class Inventory(CommonModelNameNotUnique, RelatedJobsMixin, OpaQueryPathMixin):
     an inventory source contains lists and hosts.
     """
 
-    FIELDS_TO_PRESERVE_AT_COPY = ['hosts', 'groups', 'instance_groups', 'prevent_instance_group_fallback']
+    FIELDS_TO_PRESERVE_AT_COPY = ['hosts', 'groups', 'instance_groups', 'prevent_instance_group_fallback', 'locked', 'allowed_environments']
     KIND_CHOICES = [
         ('', _('Hosts have a direct link to this inventory.')),
         ('smart', _('Hosts for inventory generated using the host_filter property.')),
@@ -212,6 +212,19 @@ class Inventory(CommonModelNameNotUnique, RelatedJobsMixin, OpaQueryPathMixin):
             "groups will be applied."
         ),
     )
+    locked = models.BooleanField(
+        default=False,
+        help_text=_(
+            'Only accept jobs of the allowed environments, running the branch of the environment. '
+            'This also applies to the hosts of this inventory when they are used through a smart or constructed inventory.'
+        ),
+    )
+    allowed_environments = models.ManyToManyField(
+        'ProjectEnvironment',
+        blank=True,
+        related_name='allowed_inventories',
+        help_text=_('Project environments that can use this inventory while it is locked.'),
+    )
 
     def get_absolute_url(self, request=None):
         if request is not None:
@@ -225,6 +238,38 @@ class Inventory(CommonModelNameNotUnique, RelatedJobsMixin, OpaQueryPathMixin):
         return reverse('api:inventory_detail', kwargs={'pk': self.pk}, request=request)
 
     variables_dict = VarsDictProperty('variables')
+
+    def get_locked_inventories(self):
+        """
+        The locked inventories that provide the hosts of this one, which can be itself.
+        """
+        if self.kind and not Inventory.objects.filter(locked=True).exists():
+            return []  # avoids looking for the source of the hosts
+        found = {}
+        pending = [self]
+        while pending:
+            inventory = pending.pop()
+            if inventory.pk in found:
+                continue
+            found[inventory.pk] = inventory
+            if inventory.kind == 'constructed':
+                pending.extend(inventory.input_inventories.all())
+            elif inventory.kind == 'smart':
+                pending.extend(Inventory.objects.filter(pk__in=set(inventory.hosts.order_by().values_list('inventory_id', flat=True))))
+        return sorted((inventory for inventory in found.values() if inventory.locked), key=lambda inventory: inventory.pk)
+
+    def get_environment_error(self, environment, scm_branch):
+        """
+        Reason why a job of the given environment and branch can not use this inventory, or None.
+        """
+        for inventory in self.get_locked_inventories():
+            if environment is None:
+                return _('Inventory {} is locked, so it can only be used by jobs of its allowed environments.').format(inventory.name)
+            if not inventory.allowed_environments.filter(pk=environment.pk).exists():
+                return _('Inventory {} is locked and environment {} is not one of its allowed environments.').format(inventory.name, environment.name)
+            if scm_branch != environment.scm_branch:
+                return _('Inventory {} is locked, so environment {} can only use it with its own branch.').format(inventory.name, environment.name)
+        return None
 
     def get_group_hosts_map(self):
         """

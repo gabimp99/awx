@@ -15,6 +15,7 @@ from awx.api.views.inventory import (
     InventoryObjectRolesList,
     InventoryInstanceGroupsList,
     InventoryLabelList,
+    InventoryAllowedEnvironmentsList,
     InventoryCopy,
 )
 from awx.api.views import (
@@ -48,6 +49,7 @@ urls = [
     re_path(r'^(?P<pk>[0-9]+)/object_roles/$', InventoryObjectRolesList.as_view(), name='inventory_object_roles_list'),
     re_path(r'^(?P<pk>[0-9]+)/instance_groups/$', InventoryInstanceGroupsList.as_view(), name='inventory_instance_groups_list'),
     re_path(r'^(?P<pk>[0-9]+)/labels/$', InventoryLabelList.as_view(), name='inventory_label_list'),
+    re_path(r'^(?P<pk>[0-9]+)/allowed_environments/$', InventoryAllowedEnvironmentsList.as_view(), name='inventory_allowed_environments_list'),
     re_path(r'^(?P<pk>[0-9]+)/copy/$', InventoryCopy.as_view(), name='inventory_copy'),
 ]
 
