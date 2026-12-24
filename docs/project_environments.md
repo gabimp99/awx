@@ -16,6 +16,7 @@ An environment has the following fields. Only the first two are required.
 | `credentials` | Replace the credentials of the Job Template of the same type, and add to the rest |
 | `extra_vars`  | Added to the variables of the Job Template, and win if both have the same one   |
 | `locked`      | Do not allow another inventory or branch, see [below](#locked-environments)     |
+| `requires_approval` | Another person has to approve each new version, see [below](#approval)    |
 
 Only `git` and `svn` projects can have environments. Each one has its own [roles](#roles).
 
@@ -29,6 +30,10 @@ the container images that jobs run in.
 | `/api/v2/project_environments/N/`     | View, edit and delete an environment           |
 | `/api/v2/project_environments/N/credentials/` | List, attach and detach its credentials |
 | `/api/v2/project_environments/N/playbooks/`   | List the playbooks of its branch        |
+| `/api/v2/project_environments/N/deployments/` | List [what is deployed](#what-is-deployed) in it |
+| `/api/v2/project_environments/N/versions/`    | List the [versions](#versions) that it had, change it, promote and go back |
+| `/api/v2/project_environment_versions/`       | List the versions of all the environments, for example `?status=pending` |
+| `/api/v2/project_environment_versions/N/approve/`, `deny/`, `cancel/` | Decide on a version that waits for approval |
 | `/api/v2/inventories/N/allowed_environments/` | List, attach and detach the environments that a [locked inventory](#locked-inventories) accepts |
 
 ### Use in Job Templates
@@ -153,7 +158,73 @@ It does not apply to:
  - Ad hoc commands, because they do not run code of a project. They need the `adhoc` role on the inventory.
  - Inventory updates.
  - Hosts with the same name that were added by hand to another inventory.
- - Editing the environment. Its admins can still change its branch, which is how a release is promoted.
+ - Editing the environment. Its admins can still change its branch, unless its versions need [approval](#approval).
+
+### What Is Deployed
+
+The branch of an environment is what jobs will use, which can be different from what they already
+deployed. `GET /api/v2/project_environments/N/deployments/` has the last successful job of each Job
+Template in the environment, with its commit and its date. The most recent one is also in
+`last_deployment`, in the `summary_fields` of the environment.
+
+ - `is_current` tells if it is the commit that the environment has now. It is `false` after changing the
+   version until the Job Template runs again, and also if the branch has new commits since then. The commit
+   of a branch is known when it is updated, and is in the `scm_revision` of the environment.
+ - Jobs of type `check` do not count, and a sliced job only counts if all of its slices are successful.
+   Jobs that use a `limit` or tags do count, although they may not deploy everything.
+ - It is kept when old jobs are cleaned up, but then `job` is `null`.
+
+### Versions
+
+Each change of the branch of an environment is saved in its history, with who did it and when. Besides
+editing the branch, the version can be changed with `POST /api/v2/project_environments/N/versions/`,
+which takes one of these, and an optional `description`:
+
+| Field                | Use                                                                           |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `source_environment` | **Promote** the last deployment of another environment of the project          |
+| `rollback_to`        | **Go back** to a version of the history                                         |
+| `scm_branch`         | Use this branch, tag or commit                                                  |
+
+```
+POST /api/v2/project_environments/42/versions/
+{"source_environment": 41, "description": "Sprint 12"}
+```
+
+ - What is promoted is the commit that the last successful job used in the other environment, even if its branch
+   has newer ones. The target then uses that commit, and does not follow the branch. Job Templates
+   can have deployed different commits, so add the `scm_revision` of one of its deployments to choose
+   it. It is an error if that is no longer what is deployed there.
+ - Only the version is promoted. The inventory, credentials and variables of each environment stay the same.
+ - Changing the version does not run anything. Launch the Job Templates to deploy it. Schedules use it the next time that they run.
+ - Going back to a version that was following a branch follows the branch again, with the commits that it has now.
+
+### Approval
+
+Set `requires_approval` so that nobody decides alone which version runs in an environment. This approves the
+version once, and not each job: when it is approved, users and schedules can run it as many times as they need.
+
+ 1. Someone promotes, goes back or asks for another version, which stays as `pending`. The environment keeps the
+    version that it had, and jobs can still use it.
+ 2. Someone else approves or denies it, with `POST /api/v2/project_environment_versions/N/approve/` or `deny/`.
+    Who asked for it can also `cancel` it.
+ 3. After the approval, the environment uses the new version.
+
+ - Approving needs the `ProjectEnvironment Approve` role, or being an admin of the environment. Nobody can
+   approve what they asked for, not even superusers.
+ - Asking for a version needs the `Edit` role, even if the environment is locked, because the change is reviewed.
+ - What is approved is a commit. If the request has a branch or a tag, its commit is found first by updating the
+   project, and it can not be approved until then. Moving the tag later does not change what was approved.
+ - For the same reason the environment always has a commit. If it had a branch when this was enabled, it is
+   replaced by its commit when the project update finishes, and jobs can not start until then.
+ - Going back also needs approval.
+ - There can be only one pending version in each environment.
+ - Another `scm_branch` can not be provided on launch. The inventory can, unless the environment is also locked.
+ - The environment is [protected](#protected-environments).
+
+This prevents mistakes and changes without review, but the admins of the environment can disable it, and
+that is saved in the activity stream. Do not give them that role if they should not. Changes of the variables, the credentials or the
+inventory do not need approval.
 
 ### Playbooks and Project Updates
 
@@ -199,12 +270,13 @@ are updated when a job runs in them.
 
 Environments have roles like the other resources. They can be assigned to users and teams.
 
-| Role                       | View | Use | Edit | Unlock, change what is protected, manage access | Delete |
-| -------------------------- | ---- | --- | ---- | ----------------------------------------------- | ------ |
-| `ProjectEnvironment Read`  | yes  |     |      |                                                 |        |
-| `ProjectEnvironment Use`   | yes  | yes |      |                                                 |        |
-| `ProjectEnvironment Edit`  | yes  | yes | yes  |                                                 |        |
-| `ProjectEnvironment Admin` | yes  | yes | yes  | yes                                             | yes    |
+| Role                         | View | Use | Edit | Approve | Unlock, change what is protected, manage access | Delete |
+| ---------------------------- | ---- | --- | ---- | ------- | ----------------------------------------------- | ------ |
+| `ProjectEnvironment Read`    | yes  |     |      |         |                                                 |        |
+| `ProjectEnvironment Use`     | yes  | yes |      |         |                                                 |        |
+| `ProjectEnvironment Edit`    | yes  | yes | yes  |         |                                                 |        |
+| `ProjectEnvironment Approve` | yes  |     |      | yes     |                                                 |        |
+| `ProjectEnvironment Admin`   | yes  | yes | yes  | yes     | yes                                             | yes    |
 
 `Organization ProjectEnvironment Admin` gives the last one in all the projects of an organization, and also
 allows creating environments and viewing the projects. Organization admins have it too.
@@ -216,7 +288,7 @@ copying a project.
    node. The default environment of a Job Template is the exception: the `execute` role on the Job Template
    is enough, the same as with its default inventory and credentials.
  - **Edit** allows changing the name, the description, the branch, the inventory, the credentials and the
-   variables, but not `locked`. Only admins can add variables with Jinja expressions, because those run code.
+   variables, but not `locked` or `requires_approval`. Only admins can add variables with Jinja expressions, because those run code.
 
 For example, to let a team launch a Job Template in staging but not in production, give it the `execute`
 role on the Job Template and the `use` role on the staging environment only. Do not set production as the
@@ -224,8 +296,10 @@ default environment of the Job Template, because then it could be launched there
 
 #### Protected Environments
 
-An environment is `protected` if it is locked, or if it is in the list of a locked inventory. Then only
-its admins can change its `scm_branch` and `inventory`. Changing `locked` always needs the admin role.
+An environment is `protected` if it is locked, if its versions need approval, or if it is in the list of a
+locked inventory. Then only its admins can change its `scm_branch` and `inventory`. If it needs approval nobody can edit
+the `scm_branch`, but who can edit the environment can ask for a version. Changing `locked` and `requires_approval`
+always needs the admin role.
 
 #### Relation to Other Roles
 
@@ -239,6 +313,7 @@ its admins can change its `scm_branch` and `inventory`. Changing `locked` always
  - The admins of a project can not unlock an environment or change what it protects, unless they are also its
    admins. They can still change the URL of the project or delete it, so do not give the `admin` role of the
    project to users who should not decide what runs in production.
+ - The roles to approve workflows, such as `Organization Approval`, do not allow approving versions.
  - The roles of an environment never give access to its inventory and credentials. Adding them to the
    environment needs the `use` role on them. Using the environment also needs it, except for the ones that
    the Job Template already has.
@@ -257,7 +332,10 @@ existed. Organization admins can assign the roles.
 
  - Editing an environment affects everything that uses it. This allows
    promoting a release in a single place, but it also means that the users who can edit it
-   decide what runs in Job Templates they may not have access to. Lock it if that is not wanted.
+   decide what runs in Job Templates they may not have access to. Lock it if that is not wanted, or
+   require [approval](#approval) for its versions.
+ - After upgrading, the history of the environments that already existed starts with the version that they
+   have, and their deployments with the last successful jobs that still exist.
  - Relaunching a job uses the values that its environment has now, not the ones it had
    when the job was first launched.
  - If the inventory or a credential of an environment is deleted, then `missing_resources`

@@ -85,6 +85,15 @@ def _get_git_commit(repo, reference):
     return None
 
 
+def get_git_revision(project_path, reference):
+    """
+    Commit of a branch, tag or commit that was already fetched, or None if it does not exist.
+    """
+    with git.Repo(smart_str(project_path)) as repo:
+        commit = _get_git_commit(repo, reference)
+        return commit.hexsha if commit else None
+
+
 def _follow_git_link(tree, item):
     """
     Returns the file or directory that a symbolic link points to, or None if it is not in the repository.

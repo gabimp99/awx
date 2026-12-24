@@ -83,7 +83,7 @@ class TestEnvironmentCRUD:
         assert (env.project, env.name, env.scm_branch) == (project, 'staging', 'develop')
         assert r.data['type'] == 'project_environment'
         assert r.data['related']['project'] == reverse('api:project_detail', kwargs={'pk': project.pk})
-        assert r.data['summary_fields']['user_capabilities'] == {'edit': True, 'delete': True, 'use': True, 'admin': True}
+        assert r.data['summary_fields']['user_capabilities'] == dict.fromkeys(('edit', 'delete', 'use', 'admin', 'change_version', 'approve'), True)
 
     def test_create_and_list_top_level(self, get, post, project, admin_user):
         url = reverse('api:project_environment_list')

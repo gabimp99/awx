@@ -115,6 +115,7 @@ from awx.api.permissions import (
     InventoryInventorySourcesUpdatePermission,
     UserPermission,
     VariableDataPermission,
+    ProjectEnvironmentVersionPermission,
     WorkflowApprovalPermission,
     IsSystemAdminOrAuditor,
 )
@@ -1160,6 +1161,110 @@ class ProjectEnvironmentPlaybooks(RetrieveAPIView):
     model = models.ProjectEnvironment
     serializer_class = serializers.ProjectEnvironmentPlaybooksSerializer
     resource_purpose = 'playbooks of a project environment'
+
+
+class ProjectEnvironmentDeploymentsList(SubListAPIView):
+    model = models.ProjectEnvironmentDeployment
+    serializer_class = serializers.ProjectEnvironmentDeploymentSerializer
+    parent_model = models.ProjectEnvironment
+    relationship = 'deployments'
+    search_fields = ('job_template__name', 'scm_branch', 'scm_revision')
+    resource_purpose = 'last successful job of each job template in a project environment'
+
+
+class ProjectEnvironmentVersionsList(SubListCreateAPIView):
+    model = models.ProjectEnvironmentVersion
+    serializer_class = serializers.ProjectEnvironmentVersionSerializer
+    parent_model = models.ProjectEnvironment
+    relationship = 'versions'
+    parent_key = 'environment'
+    resource_purpose = 'versions of a project environment'
+
+    @extend_schema_if_available(
+        extensions={
+            "x-ai-description": "Change the version of a project environment, promote what is deployed in another one, or go back to a previous version. "
+            "It stays pending if the environment requires approval."
+        }
+    )
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+
+class ProjectEnvironmentVersionList(ListAPIView):
+    model = models.ProjectEnvironmentVersion
+    serializer_class = serializers.ProjectEnvironmentVersionSerializer
+    resource_purpose = 'versions of project environments'
+
+
+class ProjectEnvironmentVersionDetail(RetrieveAPIView):
+    model = models.ProjectEnvironmentVersion
+    serializer_class = serializers.ProjectEnvironmentVersionSerializer
+    resource_purpose = 'project environment version detail'
+
+
+class ProjectEnvironmentVersionActionView(RetrieveAPIView):
+    model = models.ProjectEnvironmentVersion
+    serializer_class = serializers.ProjectEnvironmentVersionSerializer
+    permission_classes = (ProjectEnvironmentVersionPermission,)
+
+    def check_action(self, user, version):
+        if version.created_by_id == user.pk:
+            raise PermissionDenied(_('Another person has to approve or deny the versions that you request.'))
+        if not user.can_access(self.model, 'approve', version):
+            raise PermissionDenied(_('You do not have approve permission on this environment.'))
+
+    def post(self, request, *args, **kwargs):
+        version = self.get_object()
+        with transaction.atomic():
+            # Two actions at the same time wait for each other
+            environment = models.ProjectEnvironment.objects.select_for_update().get(pk=version.environment_id)
+            version = environment.versions.get(pk=version.pk)
+            self.check_action(request.user, version)
+            if version.status != 'pending':
+                raise ValidationError(_('This version does not wait for approval.'))
+            self.perform_action(version)
+        return Response(self.get_serializer(version).data)
+
+
+class ProjectEnvironmentVersionApprove(ProjectEnvironmentVersionActionView):
+    resource_purpose = 'approve a project environment version'
+
+    @extend_schema_if_available(extensions={"x-ai-description": "Approve a version of a project environment, which then uses it"})
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+    def perform_action(self, version):
+        if not version.scm_revision:
+            raise ValidationError(_('The commit of this version is not known yet. Wait for the project update.'))
+        if version.previous_branch != version.environment.scm_branch:
+            raise ValidationError(_('The environment has changed since this version was requested. Cancel it and request it again.'))
+        version.apply(self.request.user)
+
+
+class ProjectEnvironmentVersionDeny(ProjectEnvironmentVersionActionView):
+    resource_purpose = 'deny a project environment version'
+
+    @extend_schema_if_available(extensions={"x-ai-description": "Deny a version of a project environment"})
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+    def perform_action(self, version):
+        version.finish('denied', self.request.user)
+
+
+class ProjectEnvironmentVersionCancel(ProjectEnvironmentVersionActionView):
+    resource_purpose = 'cancel a project environment version'
+
+    @extend_schema_if_available(extensions={"x-ai-description": "Cancel a version of a project environment that waits for approval"})
+    def post(self, request, *args, **kwargs):
+        return super().post(request, *args, **kwargs)
+
+    def check_action(self, user, version):
+        if not user.can_access(self.model, 'cancel', version):
+            raise PermissionDenied(_('Only who requested the version and the admins of the environment can cancel it.'))
+
+    def perform_action(self, version):
+        version.finish('canceled', self.request.user)
 
 
 class ProjectEnvironmentCredentialsList(SubListAttachDetachAPIView):

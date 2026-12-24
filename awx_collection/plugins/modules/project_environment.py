@@ -46,6 +46,7 @@ options:
       description:
         - Branch, tag or commit of the project to use in the environment.
         - Required to create an environment.
+        - If the environment requires approval, this requests the version and the environment does not change until another person approves it.
       type: str
     inventory:
       description:
@@ -71,6 +72,11 @@ options:
       description:
         - Always run this environment on its inventory and with its branch, so another inventory or branch can not be provided on launch.
         - Requires an inventory in the environment.
+      type: bool
+    requires_approval:
+      description:
+        - Changes of the version need the approval of another person.
+        - The environment always uses a commit, so branches and tags are replaced by the commit that they have.
       type: bool
     wait:
       description:
@@ -115,6 +121,13 @@ EXAMPLES = '''
       - "Production SSH key"
     extra_vars:
       replicas: 5
+
+- name: Request a release in an environment that needs approval
+  project_environment:
+    name: "Production"
+    project: "Demo"
+    scm_branch: "v1.5.0"
+    requires_approval: true
 '''
 
 
@@ -138,6 +151,22 @@ def wait_for_branch(module, environment):
     module.exit_json(**module.json_output)
 
 
+def request_version(module, environment, scm_branch):
+    """The branch of an environment that requires approval can not be edited"""
+    summary = environment['summary_fields']
+    in_use = [environment['scm_branch']]
+    in_use.extend(summary[name]['scm_branch'] for name in ('current_version', 'pending_version') if name in summary)
+    if scm_branch in in_use:
+        return
+    module.json_output['changed'] = True
+    if module.check_mode:
+        return
+    response = module.post_endpoint(environment['related']['versions'], data={'scm_branch': scm_branch})
+    if response['status_code'] != 201:
+        module.fail_json(msg="Failed to request version {0} of environment {1}: {2}".format(scm_branch, environment['name'], response['json']))
+    module.json_output['pending_version'] = response['json']['id']
+
+
 def main():
     # Any additional arguments that are not fields of the item can be added here
     argument_spec = dict(
@@ -151,6 +180,7 @@ def main():
         extra_vars=dict(type='dict'),
         missing_resources=dict(type='bool'),
         locked=dict(type='bool'),
+        requires_approval=dict(type='bool'),
         wait=dict(type='bool', default=True),
         interval=dict(type='float', default=2.0),
         timeout=dict(type='int'),
@@ -180,7 +210,7 @@ def main():
         'name': new_name if new_name else (module.get_item_name(existing_item) if existing_item else name),
         'project': project_id,
     }
-    for field_name in ('description', 'scm_branch', 'locked'):
+    for field_name in ('description', 'scm_branch', 'locked', 'requires_approval'):
         field_val = module.params.get(field_name)
         if field_val is not None:
             new_fields[field_name] = field_val
@@ -202,6 +232,9 @@ def main():
         missing_resources = False
     if missing_resources is not None:
         new_fields['missing_resources'] = missing_resources
+
+    if existing_item and existing_item['requires_approval'] and 'scm_branch' in new_fields:
+        request_version(module, existing_item, new_fields.pop('scm_branch'))
 
     on_change = wait_for_branch if module.params.get('wait') else None
 

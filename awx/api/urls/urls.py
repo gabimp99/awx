@@ -42,7 +42,7 @@ from awx.api.views.analytics import AWX_ANALYTICS_API_PREFIX
 from .organization import urls as organization_urls
 from .user import urls as user_urls
 from .project import urls as project_urls
-from .project_environment import urls as project_environment_urls
+from .project_environment import urls as project_environment_urls, version_urls as project_environment_version_urls
 from .project_update import urls as project_update_urls
 from .inventory import urls as inventory_urls, constructed_inventory_urls
 from .execution_environments import urls as execution_environment_urls
@@ -108,6 +108,7 @@ v2_urls = [
     re_path(r'^projects/', include(project_urls)),
     re_path(r'^project_updates/', include(project_update_urls)),
     re_path(r'^project_environments/', include(project_environment_urls)),
+    re_path(r'^project_environment_versions/', include(project_environment_version_urls)),
     re_path(r'^teams/', include(team_urls)),
     re_path(r'^inventories/', include(inventory_urls)),
     re_path(r'^constructed_inventories/', include(constructed_inventory_urls)),

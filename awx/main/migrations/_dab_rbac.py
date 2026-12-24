@@ -486,6 +486,12 @@ def remove_project_environment_roles(apps, schema_editor):
     apps.get_model('dab_rbac', 'DABContentType').objects.filter(app_label='main', model='projectenvironment').delete()
 
 
+def remove_environment_approve_role(apps, schema_editor):
+    # Deletes on cascade its assignments
+    apps.get_model('dab_rbac', 'RoleDefinition').objects.filter(name='ProjectEnvironment Approve').delete()
+    apps.get_model('dab_rbac', 'DABPermission').objects.filter(codename='approve_projectenvironment').delete()
+
+
 def get_team_to_team_relationships(apps, team_member_role):
     """
     Find all team-to-team relationships where one team is a member of another.

@@ -205,6 +205,15 @@ class WorkflowApprovalPermission(ModelAccessPermission):
         return check_user_access(request.user, view.model, 'approve_or_deny', approval)
 
 
+class ProjectEnvironmentVersionPermission(ModelAccessPermission):
+    """
+    Used by the views that approve, deny and cancel versions, which tell the reason if the user is not allowed.
+    """
+
+    def check_post_permissions(self, request, view, obj=None):
+        return not obj or check_user_access(request.user, view.model, 'read', obj)
+
+
 class ProjectUpdatePermission(ModelAccessPermission):
     """
     Permission check used by ProjectUpdateView to determine who can update projects

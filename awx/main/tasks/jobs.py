@@ -53,6 +53,7 @@ from awx.main.models import (
     UnifiedJob,
     Job,
     AdHocCommand,
+    ProjectEnvironmentVersion,
     ProjectUpdate,
     InventoryUpdate,
     SystemJob,
@@ -77,7 +78,7 @@ from awx.main.tasks.receptor import AWXReceptorJob
 from awx.main.tasks.facts import start_fact_cache, finish_fact_cache
 from awx.main.tasks.system import update_smart_memberships_for_inventory, update_inventory_computed_fields, events_processed_hook
 from awx.main.exceptions import AwxTaskError, PolicyEvaluationError, PostRunError, ReceptorNodeNotFound
-from awx.main.utils.ansible import get_playbooks_from_git, read_ansible_config
+from awx.main.utils.ansible import get_git_revision, get_playbooks_from_git, read_ansible_config
 from awx.main.utils.safe_yaml import safe_dump, sanitize_jinja
 from awx.main.utils.common import (
     update_scm_url,
@@ -1449,6 +1450,10 @@ class RunJob(SourceControlMixin, BaseTask):
             error = _('Job could not start because the inventory or a credential of its project environment was deleted.')
             self.update_model(job.pk, status='failed', job_explanation=error)
             raise RuntimeError(error)
+        elif job.project_environment and (version_error := job.project_environment.get_unknown_version_error()):
+            error = _('Job could not start. {}').format(version_error)
+            self.update_model(job.pk, status='failed', job_explanation=error)
+            raise RuntimeError(error)
         elif job.execution_environment is None:
             error = _('Job could not start because no Execution Environment could be found.')
             self.update_model(job.pk, status='error', job_explanation=error)
@@ -1954,7 +1959,8 @@ class RunProjectUpdate(BaseTask):
         if environments:
             playbooks = instance.project.playbooks if status == 'successful' else None
             for environment in environments:
-                environment.record_update(playbooks)
+                environment.record_update(playbooks, instance.scm_revision)
+        ProjectEnvironmentVersion.record_update(instance.project, instance.scm_branch, instance.scm_revision if status == 'successful' else None)
 
     @staticmethod
     def save_environments(project):
@@ -1962,13 +1968,16 @@ class RunProjectUpdate(BaseTask):
         After updating the project, save the playbooks of its environments. A problem in one of
         them, such as a branch that was deleted, only affects that one.
         """
+        ProjectEnvironmentVersion.record_update(project, project.scm_branch, project.scm_revision)
         for environment in project.environments.all():
             if environment.scm_branch == project.scm_branch:
-                environment.record_update(project.playbook_files)
+                environment.record_update(project.playbook_files, project.scm_revision)
                 continue
             playbooks = None
+            scm_revision = None
             if project.scm_type == 'git':
                 try:
+                    scm_revision = get_git_revision(project.get_project_path(), environment.scm_branch)
                     playbooks = get_playbooks_from_git(
                         project.get_project_path(),
                         environment.scm_branch,
@@ -1979,7 +1988,7 @@ class RunProjectUpdate(BaseTask):
                     logger.exception(f'Failed to get the playbooks of environment {environment.pk} of project {project.pk}')
                 # All of the branches and tags were fetched, but not others such as refs/pull/1/head
                 if playbooks is not None or not environment.scm_branch.startswith('refs/'):
-                    environment.record_update(playbooks)
+                    environment.record_update(playbooks, scm_revision)
                     continue
             # The rest is not in what was updated, for example svn does not have a local copy of other revisions
             if environment.status == 'never updated':

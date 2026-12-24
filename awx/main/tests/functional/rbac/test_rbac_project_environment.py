@@ -65,6 +65,7 @@ MATRIX = [
     ('ProjectEnvironment Read', 'r----'),
     ('ProjectEnvironment Use', 'ru---'),
     ('ProjectEnvironment Edit', 'rue--'),
+    ('ProjectEnvironment Approve', 'r----'),
     ('ProjectEnvironment Admin', 'ruead'),
     ('Project Use', 'r----'),
     ('Project Update', 'r----'),
@@ -113,6 +114,8 @@ class TestMatrix:
         assert get(reverse('api:project_environment_list'), rando, expect=200).data['count'] >= int(can['read'])
         if can['read']:
             expected_capabilities = {**can, 'use': can['use'] and (can_use_inventory or not has_inventory)}
+            expected_capabilities['change_version'] = can_change_branch
+            expected_capabilities['approve'] = can['admin'] or role == 'ProjectEnvironment Approve'
             assert r.data['summary_fields']['user_capabilities'] == {k: v for k, v in expected_capabilities.items() if k != 'read'}
             assert r.data['protected'] is is_protected
 
@@ -224,7 +227,7 @@ class TestCreator:
         give('Inventory Use', rando, inventory)
         data = {'name': 'production', 'scm_branch': 'v1', 'inventory': inventory.pk, 'locked': True}
         r = post(reverse('api:project_environments_list', kwargs={'pk': project.pk}), data, rando, expect=201)
-        assert r.data['summary_fields']['user_capabilities'] == {'edit': True, 'delete': True, 'use': True, 'admin': True}
+        assert r.data['summary_fields']['user_capabilities'] == dict.fromkeys(('edit', 'delete', 'use', 'admin', 'change_version', 'approve'), True)
         patch(r.data['url'], {'locked': False}, rando, expect=200)
         assert RoleUserAssignment.objects.get(user=rando, content_type__model='projectenvironment').role_definition.name == 'ProjectEnvironment Admin'
 

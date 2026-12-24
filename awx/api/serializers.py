@@ -44,7 +44,7 @@ from polymorphic.models import PolymorphicModel
 
 # django-ansible-base
 from ansible_base.lib.serializers.mixins import CleanTextMixin
-from ansible_base.lib.utils.models import get_type_for_model
+from ansible_base.lib.utils.models import get_type_for_model, user_summary_fields
 from ansible_base.lib.utils.settings import get_setting
 from ansible_base.lib.utils.validation import DEFAULT_NAME_FIELDS
 from ansible_base.rbac.models import RoleEvaluation, ObjectRole
@@ -85,6 +85,8 @@ from awx.main.models import (
     Organization,
     Project,
     ProjectEnvironment,
+    ProjectEnvironmentDeployment,
+    ProjectEnvironmentVersion,
     ProjectUpdate,
     ProjectUpdateEvent,
     ReceptorAddress,
@@ -1642,6 +1644,19 @@ def _summarize_launch_credential(cred):
     return cred_dict
 
 
+def _summarize_environment_version(version):
+    return {
+        'id': version.id,
+        'kind': version.kind,
+        'scm_branch': version.scm_branch,
+        'scm_revision': version.scm_revision,
+        'pinned': version.pinned,
+        'created': version.created,
+        'finished': version.finished,
+        'created_by': user_summary_fields(version.created_by) if version.created_by else None,
+    }
+
+
 class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
     show_capabilities = ['edit', 'delete']
 
@@ -1655,7 +1670,20 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
 
     class Meta:
         model = ProjectEnvironment
-        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources', 'locked', 'protected', 'status')
+        fields = (
+            '*',
+            'project',
+            'scm_branch',
+            'inventory',
+            'extra_vars',
+            'missing_resources',
+            'locked',
+            'requires_approval',
+            'protected',
+            'status',
+            'scm_revision',
+        )
+        read_only_fields = ('scm_revision',)
 
     def get_related(self, obj):
         res = super(ProjectEnvironmentSerializer, self).get_related(obj)
@@ -1664,12 +1692,27 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
             res['inventory'] = self.reverse('api:inventory_detail', kwargs={'pk': obj.inventory_id})
         res['credentials'] = self.reverse('api:project_environment_credentials_list', kwargs={'pk': obj.pk})
         res['playbooks'] = self.reverse('api:project_environment_playbooks', kwargs={'pk': obj.pk})
+        res['versions'] = self.reverse('api:project_environment_versions_list', kwargs={'pk': obj.pk})
+        res['deployments'] = self.reverse('api:project_environment_deployments_list', kwargs={'pk': obj.pk})
         res['activity_stream'] = self.reverse('api:project_environment_activity_stream_list', kwargs={'pk': obj.pk})
         return res
 
     def get_summary_fields(self, obj):
         summary_fields = super().get_summary_fields(obj)
         summary_fields['credentials'] = [_summarize_launch_credential(cred) for cred in obj.credentials.all()] if obj.pk else []
+        if obj.pk:
+            for name in ('current_version', 'pending_version'):
+                if version := getattr(obj, name):
+                    summary_fields[name] = _summarize_environment_version(version)
+            if deployment := obj.last_deployment:
+                summary_fields['last_deployment'] = {
+                    'job': deployment.job_id,
+                    'job_template': {'id': deployment.job_template_id, 'name': deployment.job_template.name},
+                    'scm_branch': deployment.scm_branch,
+                    'scm_revision': deployment.scm_revision,
+                    'finished': deployment.finished,
+                    'is_current': deployment.is_current(),
+                }
         return summary_fields
 
     def validate_extra_vars(self, value):
@@ -1697,6 +1740,10 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
         return environment
 
     def check_admin_fields(self, attrs):
+        if self.instance.requires_approval and attrs.get('scm_branch', self.instance.scm_branch) != self.instance.scm_branch:
+            raise serializers.ValidationError(
+                {'scm_branch': _('The versions of this environment need approval. Request the change in the versions of the environment.')}
+            )
         fields = ProjectEnvironment.ADMIN_FIELDS + (ProjectEnvironment.PROTECTED_FIELDS if self.instance.protected else ())
         changed = [field for field in fields if field in attrs and attrs[field] != getattr(self.instance, field)]
         request = self.context.get('request')
@@ -1717,6 +1764,131 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
         if value.scm_type not in ProjectEnvironment.SUPPORTED_SCM_TYPES:
             raise serializers.ValidationError(_('Environments can only be used with git or svn projects.'))
         return value
+
+
+class ProjectEnvironmentVersionSerializer(CleanTextMixin, BaseSerializer):
+    show_capabilities = ['approve', 'cancel']
+
+    # What can be requested, only one of them
+    SOURCES = ('scm_branch', 'source_environment', 'rollback_to')
+
+    class Meta:
+        model = ProjectEnvironmentVersion
+        fields = (
+            '*',
+            '-name',
+            'description',
+            'environment',
+            'kind',
+            'status',
+            'is_current',
+            'scm_branch',
+            'scm_revision',
+            'pinned',
+            'previous_branch',
+            'source_environment',
+            'rollback_to',
+            'finished',
+        )
+        read_only_fields = ('kind', 'status', 'is_current', 'pinned', 'previous_branch', 'finished')
+
+    def get_related(self, obj):
+        res = super().get_related(obj)
+        res['environment'] = self.reverse('api:project_environment_detail', kwargs={'pk': obj.environment_id})
+        if obj.source_environment_id:
+            res['source_environment'] = self.reverse('api:project_environment_detail', kwargs={'pk': obj.source_environment_id})
+        if obj.rollback_to_id:
+            res['rollback_to'] = self.reverse('api:project_environment_version_detail', kwargs={'pk': obj.rollback_to_id})
+        if obj.finished_by_id:
+            res['finished_by'] = self.reverse('api:user_detail', kwargs={'pk': obj.finished_by_id})
+        if obj.status == 'pending':
+            for action in ('approve', 'deny', 'cancel'):
+                res[action] = self.reverse(f'api:project_environment_version_{action}', kwargs={'pk': obj.pk})
+        return res
+
+    def get_summary_fields(self, obj):
+        summary_fields = super().get_summary_fields(obj)
+        summary_fields['environment'] = {'id': obj.environment_id, 'name': obj.environment.name, 'scm_branch': obj.environment.scm_branch}
+        summary_fields['project'] = {'id': obj.environment.project_id, 'name': obj.environment.project.name}
+        if obj.source_environment:
+            summary_fields['source_environment'] = {'id': obj.source_environment_id, 'name': obj.source_environment.name}
+        if obj.finished_by:
+            summary_fields['finished_by'] = user_summary_fields(obj.finished_by)
+        return summary_fields
+
+    def validate(self, attrs):
+        provided = [name for name in self.SOURCES if attrs.get(name)]
+        if len(provided) != 1:
+            raise serializers.ValidationError(_('Provide one of: {}.').format(', '.join(self.SOURCES)))
+        if attrs.get('scm_revision') and provided != ['source_environment']:
+            raise serializers.ValidationError({'scm_revision': _('It can only be provided together with source_environment.')})
+        environment = attrs['environment']
+        version = getattr(self, f'_get_version_from_{provided[0]}')(environment, attrs)
+        version.description = attrs.get('description', '')
+        if environment.scm_branch in (version.reference, version.scm_revision):
+            raise serializers.ValidationError({provided[0]: _('Environment {} already uses this version.').format(environment.name)})
+        attrs['version'] = version
+        return attrs
+
+    def _get_version_from_scm_branch(self, environment, attrs):
+        return ProjectEnvironmentVersion(kind='edit', scm_branch=attrs['scm_branch'])
+
+    def _get_version_from_source_environment(self, environment, attrs):
+        source = attrs['source_environment']
+        if not self.context['request'].user.can_access(ProjectEnvironment, 'read', source):
+            raise PermissionDenied()
+        if source.project_id != environment.project_id or source == environment:
+            raise serializers.ValidationError({'source_environment': _('It has to be another environment of the same project.')})
+        deployments = source.deployments.order_by('-finished')
+        if scm_revision := attrs.get('scm_revision'):
+            deployments = deployments.filter(scm_revision=scm_revision)
+        deployment = deployments.first()
+        if deployment is None and scm_revision:
+            raise serializers.ValidationError({'scm_revision': _('This commit is not what is deployed in environment {} now.').format(source.name)})
+        if deployment is None:
+            raise serializers.ValidationError({'source_environment': _('No job has finished successfully in environment {}.').format(source.name)})
+        scm_branch = deployment.scm_branch
+        current = source.current_version
+        if current and current.pinned and current.scm_revision == deployment.scm_revision:
+            scm_branch = current.scm_branch  # easier to recognize than the commit
+        return ProjectEnvironmentVersion(kind='promotion', source_environment=source, scm_branch=scm_branch, scm_revision=deployment.scm_revision, pinned=True)
+
+    def _get_version_from_rollback_to(self, environment, attrs):
+        previous = attrs['rollback_to']
+        if previous.environment_id != environment.pk or previous.status != 'applied':
+            raise serializers.ValidationError({'rollback_to': _('It has to be a version that this environment used before.')})
+        return ProjectEnvironmentVersion(
+            kind='rollback', rollback_to=previous, scm_branch=previous.scm_branch, scm_revision=previous.scm_revision, pinned=previous.pinned
+        )
+
+    def create(self, validated_data):
+        # Two requests at the same time wait for each other
+        environment = ProjectEnvironment.objects.select_for_update().get(pk=validated_data['environment'].pk)
+        if environment.requires_approval and environment.versions.filter(status='pending').exists():
+            raise serializers.ValidationError(_('Environment {} already has a version that waits for approval.').format(environment.name))
+        version = validated_data['version']
+        environment.request_version(version, self.context['request'].user)
+        return version
+
+
+class ProjectEnvironmentDeploymentSerializer(BaseSerializer):
+    is_current = serializers.SerializerMethodField(
+        help_text=_('If it is the current version of the environment. It is null if the commit of the environment is not known.')
+    )
+
+    class Meta:
+        model = ProjectEnvironmentDeployment
+        fields = ('*', '-url', '-name', '-description', '-created', '-modified', 'job_template', 'job', 'scm_branch', 'scm_revision', 'finished', 'is_current')
+
+    def get_is_current(self, obj) -> bool | None:
+        return obj.is_current()
+
+    def get_related(self, obj):
+        res = super().get_related(obj)
+        res['job_template'] = self.reverse('api:job_template_detail', kwargs={'pk': obj.job_template_id})
+        if obj.job_id:
+            res['job'] = self.reverse('api:job_detail', kwargs={'pk': obj.job_id})
+        return res
 
 
 class ProjectPlaybooksSerializer(ProjectSerializer):
@@ -5135,8 +5307,8 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
     def to_representation(self, obj):
         ret = super().to_representation(obj)
         environment = getattr(obj, 'project_environment', None)
-        if environment and environment.locked:
-            for field_name in environment.LOCKED_FIELDS:
+        if environment:
+            for field_name in environment.locked_fields:
                 ret[f'ask_{field_name}_on_launch'] = False
         return ret
 

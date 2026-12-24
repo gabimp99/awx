@@ -36,6 +36,7 @@ from awx.main.models.base import (
     VarsDictProperty,
 )
 from awx.main.models.events import JobEvent, UnpartitionedJobEvent, UnpartitionedSystemJobEvent, SystemJobEvent
+from awx.main.models.project_environments import ProjectEnvironmentDeployment
 from awx.main.models.unified_jobs import UnifiedJobTemplate, UnifiedJob
 from awx.main.models.notifications import (
     NotificationTemplate,
@@ -392,8 +393,8 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
         if not Inventory.objects.filter(locked=True).exists():
             return None
         environment = self.get_launch_environment(prompts)
-        if environment and environment.locked:
-            prompts = {key: value for key, value in prompts.items() if key not in environment.LOCKED_FIELDS}
+        if environment:
+            prompts = {key: value for key, value in prompts.items() if key not in environment.locked_fields}
         inventory = prompts.get('inventory') or self.get_default_inventory(prompts)
         if inventory is None:
             return None
@@ -448,10 +449,10 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
 
     def create_unified_job(self, **kwargs):
         environment = self.get_launch_environment(kwargs)
-        if environment and environment.locked:
+        if environment:
             # They are normally rejected before, but there are ways to get here with prompts that were
             # saved before the environment was locked, such as relaunching a job
-            for field_name in environment.LOCKED_FIELDS:
+            for field_name in environment.locked_fields:
                 kwargs.pop(field_name, None)
         prevent_slicing = kwargs.pop('_prevent_slicing', False)
         slice_ct = self.get_effective_slice_ct(kwargs)
@@ -578,9 +579,9 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 # no-op case: Fields the same as template's value
                 # counted as neither accepted or ignored
                 continue
-            elif environment and environment.locked and field_name in environment.LOCKED_FIELDS:
+            elif environment and field_name in environment.locked_fields:
                 rejected_data[field_name] = new_value
-                errors_dict[field_name] = _('Environment {} is locked, so it can only be used with its own inventory and branch.').format(environment.name)
+                errors_dict[field_name] = environment.get_locked_error()
                 continue
             elif field_name == 'scm_branch' and old_value == '' and self.project and new_value == self.project.scm_branch:
                 # special case of "not provided" for branches
@@ -620,7 +621,7 @@ class JobTemplate(UnifiedJobTemplate, JobOptions, SurveyJobTemplateMixin, Custom
                 environment.name
             )
         elif environment and 'scm_branch' not in prompted_data:
-            playbook_error = environment.get_playbook_error(self.playbook)
+            playbook_error = environment.get_unknown_version_error() or environment.get_playbook_error(self.playbook)
             if playbook_error:
                 errors_dict['project_environment'] = playbook_error
 
@@ -741,6 +742,12 @@ class Job(UnifiedJob, JobOptions, SurveyJobMixin, JobNotificationMixin, TaskMana
         default=True,
         help_text=_("Events of this job have been queried for indirect host information, or do not need processing."),
     )
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        super().save(*args, **kwargs)
+        if self.status == 'successful' and self.project_environment_id and (not update_fields or 'status' in update_fields):
+            ProjectEnvironmentDeployment.record(self)
 
     def _get_parent_field_name(self):
         return 'job_template'

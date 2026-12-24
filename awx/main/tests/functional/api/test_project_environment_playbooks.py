@@ -6,7 +6,18 @@ import git
 import pytest
 
 from awx.api.versioning import reverse
-from awx.main.models import Job, JobTemplate, Project, ProjectEnvironment, ProjectUpdate, Schedule, WorkflowJob, WorkflowJobNode, WorkflowJobTemplate
+from awx.main.models import (
+    Job,
+    JobTemplate,
+    Project,
+    ProjectEnvironment,
+    ProjectEnvironmentVersion,
+    ProjectUpdate,
+    Schedule,
+    WorkflowJob,
+    WorkflowJobNode,
+    WorkflowJobTemplate,
+)
 from awx.main.tasks.jobs import RunProjectUpdate
 from awx.main.utils.ansible import get_playbooks_from_git
 
@@ -351,6 +362,30 @@ class TestProjectUpdateHook:
         assert (env.status, 'only_v1.yml' in env.playbook_files) == (expected, expected == 'successful')
         assert (other.status, other.playbook_files) == ('successful', ['helloworld.yml'])
         assert (project.scm_revision, project.playbook_files) == ('1234567890123456789012345678901234567890', ['helloworld.yml', 'alt-helloworld.yml'])
+
+    def test_commits(self, project, add_environment, checkout):
+        """The commit of each environment is saved, and it is what is used if the versions need approval"""
+        follows, approved = add_environment('develop'), add_environment('v1', requires_approval=True)
+        main = add_environment('main', requires_approval=True)
+        Project.objects.filter(pk=project.pk).update(scm_branch='main')
+        project.refresh_from_db()
+        with git.Repo(checkout) as repo:
+            develop, v1 = repo.commit('origin/develop').hexsha, repo.commit('v1').hexsha
+        self.run_hook(project.create_project_update(), checkout)
+        for env in (follows, approved, main):
+            env.refresh_from_db()
+        assert (follows.scm_branch, follows.scm_revision) == ('develop', develop)
+        assert (approved.scm_branch, approved.scm_revision, approved.current_version.scm_branch) == (v1, v1, 'v1')
+        assert main.scm_branch == 'a' * 40
+
+    @pytest.mark.parametrize('status, expected', [('successful', ('pending', 'a' * 40)), ('failed', ('failed', ''))])
+    def test_version_that_waits_for_approval(self, project, add_environment, checkout, status, expected):
+        env = add_environment('b' * 40, requires_approval=True)
+        version = ProjectEnvironmentVersion(scm_branch='v1')
+        env.request_version(version, None)
+        self.run_hook(ProjectUpdate.objects.get(scm_branch='v1'), checkout, status)
+        version.refresh_from_db()
+        assert (version.status, version.scm_revision) == expected
 
     def test_canceled_job(self, project, add_environment, checkout):
         env = add_environment('v1')

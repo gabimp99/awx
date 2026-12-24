@@ -58,6 +58,8 @@ from awx.main.models import (
     Organization,
     Project,
     ProjectEnvironment,
+    ProjectEnvironmentDeployment,
+    ProjectEnvironmentVersion,
     ProjectUpdate,
     ProjectUpdateEvent,
     ReceptorAddress,
@@ -1414,6 +1416,11 @@ class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
     I can admin project environments, which is needed to lock and unlock them, to change what they
     protect, and to manage who has access, when:
      - I have change permission to the environment. Being an admin of the project is not enough.
+    I can change the version of project environments when:
+     - I can change the environment. If it is protected I also have to be its admin, unless the
+       version needs the approval of another person.
+    I can approve the versions that others request when:
+     - I have approve permission to the environment.
     I can delete project environments when:
      - I have delete permission to the environment.
      - I am an admin of the project, and the environment is not protected.
@@ -1426,7 +1433,7 @@ class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
 
     model = ProjectEnvironment
     select_related = ('created_by', 'modified_by', 'project', 'inventory')
-    prefetch_related = ('credentials__credential_type', 'allowed_inventories')
+    prefetch_related = ('credentials__credential_type', 'allowed_inventories', *ProjectEnvironment.get_state_prefetch())
 
     def filtered_queryset(self):
         return self.model.objects.filter(
@@ -1469,6 +1476,14 @@ class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
             credentials = credentials.exclude(pk__in=template.credentials.values('pk'))
         return self.has_use_permission(obj) and (inventory is None or self.user in inventory.use_role) and not credentials.exists()
 
+    @check_superuser
+    def can_change_version(self, obj):
+        return self.has_edit_permission(obj) and (obj.requires_approval or not obj.protected or self.can_admin(obj, None))
+
+    @check_superuser
+    def can_approve(self, obj):
+        return self.user.has_obj_perm(obj, 'approve')
+
     def has_edit_permission(self, obj):
         return self.user.has_obj_perm(obj, 'edit') or self.user.has_obj_perm(obj, 'change') or self.user in obj.project.admin_role
 
@@ -1480,7 +1495,75 @@ class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
         user_capabilities['delete'] = self.can_delete(obj)
         user_capabilities['use'] = self.can_use(obj)
         user_capabilities['admin'] = self.can_admin(obj, None)
+        user_capabilities['change_version'] = self.can_change_version(obj)
+        user_capabilities['approve'] = self.can_approve(obj)
         return user_capabilities
+
+
+class ProjectEnvironmentVersionAccess(BaseAccess):
+    """
+    I can see the versions of the environments that I can see.
+    I can request a version when:
+     - I can change the version of the environment.
+    I can approve or deny a version when:
+     - I have approve permission to the environment, and I am not who requested it. This also
+       applies to superusers.
+    I can cancel a version when:
+     - I requested it, or I am an admin of the environment.
+    """
+
+    model = ProjectEnvironmentVersion
+    select_related = ('created_by', 'modified_by', 'finished_by', 'environment__project', 'source_environment', 'rollback_to')
+    prefetch_related = ('environment__allowed_inventories',)
+
+    def get_queryset(self):
+        return super().get_queryset().filter(environment__in=ProjectEnvironmentAccess(self.user).get_queryset().values('pk'))
+
+    def filtered_queryset(self):
+        return self.model.objects.all()
+
+    def can_add(self, data):
+        if not data:
+            return False
+        environment = get_object_from_data('environment', ProjectEnvironment, data)
+        return bool(environment and ProjectEnvironmentAccess(self.user).can_change_version(environment))
+
+    def can_change(self, obj, data):
+        return False
+
+    def can_delete(self, obj):
+        return False
+
+    def can_approve(self, obj):
+        return obj.created_by_id != self.user.pk and ProjectEnvironmentAccess(self.user).can_approve(obj.environment)
+
+    def can_cancel(self, obj):
+        return obj.created_by_id == self.user.pk or ProjectEnvironmentAccess(self.user).can_admin(obj.environment, None)
+
+    def get_user_capabilities(self, obj, **kwargs):
+        is_pending = obj.status == 'pending'
+        return {'approve': is_pending and self.can_approve(obj), 'cancel': is_pending and self.can_cancel(obj)}
+
+
+class ProjectEnvironmentDeploymentAccess(BaseAccess):
+    """
+    I can see what is deployed in the environments that I can see.
+    """
+
+    model = ProjectEnvironmentDeployment
+    select_related = ('environment', 'job_template', 'job')
+
+    def filtered_queryset(self):
+        return self.model.objects.filter(environment__in=ProjectEnvironmentAccess(self.user).get_queryset().values('pk'))
+
+    def can_add(self, data):
+        return False
+
+    def can_change(self, obj, data):
+        return False
+
+    def can_delete(self, obj):
+        return False
 
 
 class ProjectUpdateAccess(BaseAccess):

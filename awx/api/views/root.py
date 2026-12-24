@@ -88,6 +88,7 @@ class ApiVersionRootView(APIView):
         data['projects'] = reverse('api:project_list', request=request)
         data['project_updates'] = reverse('api:project_update_list', request=request)
         data['project_environments'] = reverse('api:project_environment_list', request=request)
+        data['project_environment_versions'] = reverse('api:project_environment_version_list', request=request)
         data['teams'] = reverse('api:team_list', request=request)
         data['credentials'] = reverse('api:credential_list', request=request)
         data['credential_types'] = reverse('api:credential_type_list', request=request)

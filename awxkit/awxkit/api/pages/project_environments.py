@@ -22,7 +22,7 @@ class ProjectEnvironment(HasCreate, HasStatus, base.Base):
             project=project.id,
             scm_branch=scm_branch or 'main',
         )
-        update_payload(payload, ('extra_vars', 'missing_resources', 'locked'), kwargs)
+        update_payload(payload, ('extra_vars', 'missing_resources', 'locked', 'requires_approval'), kwargs)
         return set_payload_foreign_key_args(payload, ('inventory',), kwargs)
 
     def create_payload(self, name='', description='', project=Project, scm_branch='', **kwargs):
@@ -43,6 +43,15 @@ class ProjectEnvironment(HasCreate, HasStatus, base.Base):
         with suppress(exc.NoContent):
             self.related.credentials.post(dict(id=credential.id, disassociate=True))
 
+    def change_version(self, scm_branch, description=''):
+        return self.related.versions.post(dict(scm_branch=scm_branch, description=description))
+
+    def promote_from(self, environment, description=''):
+        return self.related.versions.post(dict(source_environment=environment.id, description=description))
+
+    def rollback_to(self, version, description=''):
+        return self.related.versions.post(dict(rollback_to=version.id, description=description))
+
 
 page.register_page(
     [resources.project_environment, (resources.project_environments, 'post'), (resources.project_related_environments, 'post')], ProjectEnvironment
@@ -54,3 +63,31 @@ class ProjectEnvironments(page.PageList, ProjectEnvironment):
 
 
 page.register_page([resources.project_environments, resources.project_related_environments], ProjectEnvironments)
+
+
+class ProjectEnvironmentVersion(base.Base):
+    def approve(self):
+        return self.related.approve.post()
+
+    def deny(self):
+        return self.related.deny.post()
+
+    def cancel(self):
+        return self.related.cancel.post()
+
+
+page.register_page([resources.project_environment_version, (resources.project_environment_related_versions, 'post')], ProjectEnvironmentVersion)
+
+
+class ProjectEnvironmentVersions(page.PageList, ProjectEnvironmentVersion):
+    pass
+
+
+page.register_page([resources.project_environment_versions, resources.project_environment_related_versions], ProjectEnvironmentVersions)
+
+
+class ProjectEnvironmentDeployments(page.PageList, base.Base):
+    pass
+
+
+page.register_page(resources.project_environment_deployments, ProjectEnvironmentDeployments)

@@ -15,3 +15,7 @@ summary: >-
   their allowed environments (/api/v2/inventories/{id}/allowed_environments/).
   Environments have the roles Read, Use, Edit and Admin, and only their admins can unlock them or
   change the branch and inventory of the protected ones.
+  The commit that is deployed in each environment is shown, and it can be promoted to another
+  environment (/api/v2/project_environments/{id}/deployments/ and versions/). Environments
+  with requires_approval only use the versions that another person approved
+  (/api/v2/project_environment_versions/{id}/approve/), which has its own role, Approve.

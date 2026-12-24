@@ -71,6 +71,21 @@ def test_project_environment(run, project, production):
 
 
 @pytest.mark.django_db
+def test_project_environment_approval(run, run_module, project, admin_user):
+    commit = 'a' * 40
+    params = {'name': 'production', 'project': project.name, 'scm_branch': commit, 'requires_approval': True}
+    run('project_environment', params)
+    run('project_environment', params, changed=False)
+    # The branch does not change until someone approves it
+    result = run('project_environment', dict(params, scm_branch='v2'))
+    environment = ProjectEnvironment.objects.get(name='production')
+    version = environment.pending_version
+    assert (environment.scm_branch, version.pk, version.scm_branch) == (commit, result['pending_version'], 'v2')
+    run('project_environment', dict(params, scm_branch='v2'), changed=False)
+    assert 'already has' in run_module('project_environment', dict(params, scm_branch='v3'), admin_user)['msg']
+
+
+@pytest.mark.django_db
 def test_project_environment_resources(run, project, inventory, machine_credential, production):
     params = {
         'name': 'production',
