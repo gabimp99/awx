@@ -122,6 +122,7 @@ from awx.main.utils import (
 
 from awx.main.utils.filters import SmartFilter
 from awx.main.utils.plugins import load_combined_inventory_source_options
+from awx.main.utils.safe_yaml import has_jinja
 from awx.main.utils.named_url_graph import reset_counters
 from awx.main.utils.inventory_vars import update_group_variables
 from awx.main.scheduler.task_manager_models import TaskManagerModels
@@ -1644,12 +1645,17 @@ def _summarize_launch_credential(cred):
 class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
     show_capabilities = ['edit', 'delete']
 
+    protected = serializers.BooleanField(
+        read_only=True,
+        help_text=_('Only the admins of the environment can change its branch and inventory. This is when it is locked, or allowed in a locked inventory.'),
+    )
+
     # Can contain Jinja2 syntax, same as in job templates
     excluded_fields = frozenset({'extra_vars'})
 
     class Meta:
         model = ProjectEnvironment
-        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources', 'locked', 'status')
+        fields = ('*', 'project', 'scm_branch', 'inventory', 'extra_vars', 'missing_resources', 'locked', 'protected', 'status')
 
     def get_related(self, obj):
         res = super(ProjectEnvironmentSerializer, self).get_related(obj)
@@ -1675,10 +1681,35 @@ class ProjectEnvironmentSerializer(CleanTextMixin, BaseSerializer):
         return value
 
     def validate(self, attrs):
+        if self.instance:
+            self.check_admin_fields(attrs)  # first, because the parent class already changes the instance
         attrs = super().validate(attrs)
         if attrs.get('locked', getattr(self.instance, 'locked', False)) and not attrs.get('inventory', getattr(self.instance, 'inventory', None)):
             raise serializers.ValidationError({'inventory': _('A locked environment needs an inventory.')})
         return attrs
+
+    def create(self, validated_data):
+        environment = super().create(validated_data)
+        # Not all the views do it, and otherwise nobody in the project could unlock it
+        request = self.context.get('request')
+        if request and request.user:
+            give_creator_permissions(request.user, environment)
+        return environment
+
+    def check_admin_fields(self, attrs):
+        fields = ProjectEnvironment.ADMIN_FIELDS + (ProjectEnvironment.PROTECTED_FIELDS if self.instance.protected else ())
+        changed = [field for field in fields if field in attrs and attrs[field] != getattr(self.instance, field)]
+        request = self.context.get('request')
+        if not request or request.user.can_access(ProjectEnvironment, 'admin', self.instance, None):
+            return
+        if changed:
+            raise PermissionDenied(_('Only the admins of this environment can change: {}.').format(', '.join(changed)))
+        # The expressions run code in jobs, so with them an editor could get around what the environment protects,
+        # and use the credentials of job templates. The admins of the project already control the playbooks.
+        extra_vars = attrs.get('extra_vars', self.instance.extra_vars)
+        if extra_vars != self.instance.extra_vars and has_jinja(parse_yaml_or_json(extra_vars)):
+            if self.instance.protected or request.user not in self.instance.project.admin_role:
+                raise PermissionDenied(_('Only the admins of this environment can add variables with Jinja expressions.'))
 
     def validate_project(self, value):
         if self.instance and value.pk != self.instance.project_id:
@@ -5004,6 +5035,9 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
     inventory_needed_to_start = serializers.SerializerMethodField()
     survey_enabled = serializers.SerializerMethodField()
     job_template_data = serializers.SerializerMethodField()
+    can_use_project_environment = serializers.SerializerMethodField(
+        help_text=_('False if you are not allowed to provide on launch the project environment that this response is for.')
+    )
     defaults = serializers.SerializerMethodField()
 
     # Accepted on launch fields
@@ -5063,6 +5097,7 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             'variables_needed_to_start',
             'credential_needed_to_start',
             'inventory_needed_to_start',
+            'can_use_project_environment',
             'job_template_data',
             'defaults',
             'verbosity',
@@ -5093,6 +5128,9 @@ class JobLaunchSerializer(CleanTextMixin, BaseSerializer):
             'ask_timeout_on_launch',
             'ask_instance_groups_on_launch',
         )
+
+    def get_can_use_project_environment(self, obj) -> bool:
+        return self.context.get('can_use_project_environment', True)
 
     def to_representation(self, obj):
         ret = super().to_representation(obj)
@@ -5499,7 +5537,7 @@ class BulkJobLaunchSerializer(PromptFieldCleanTextMixin, serializers.Serializer)
         not_allowed = {environment.id for environment, template in requested if not user.can_access(ProjectEnvironment, 'use', environment, template)}
         if not_allowed:
             raise serializers.ValidationError(
-                _("You don't have use permission on the inventory and credentials of Project Environments {not_allowed}").format(not_allowed=not_allowed)
+                _("You don't have use permission on Project Environments {not_allowed}, or on their inventory and credentials").format(not_allowed=not_allowed)
             )
 
     def check_project_environments(self, jobs):

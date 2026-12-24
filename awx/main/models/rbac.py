@@ -14,6 +14,7 @@ from rest_framework.serializers import ValidationError
 from crum import impersonate
 
 # Django
+from django.conf import settings
 from django.db import models
 from django.db.models import Exists, OuterRef
 from django.db.models.signals import m2m_changed, post_save, post_delete
@@ -27,7 +28,7 @@ from django.apps import apps
 
 # Ansible_base app
 from ansible_base.lib.fields import BoundedTextField
-from ansible_base.rbac.models import RoleDefinition, RoleUserAssignment, RoleTeamAssignment
+from ansible_base.rbac.models import RoleDefinition, RoleEvaluation, RoleUserAssignment, RoleTeamAssignment
 from ansible_base.rbac.sync import maybe_reverse_sync_assignment, maybe_reverse_sync_unassignment, maybe_reverse_sync_role_definition
 from ansible_base.rbac import permission_registry
 from ansible_base.resource_registry.signals.handlers import no_reverse_sync
@@ -405,10 +406,33 @@ def disable_rbac_sync():
         rbac_sync_enabled.enabled = previous_value
 
 
+def _give_project_creator_permissions(user, project):
+    """
+    Same as RoleDefinition.objects.give_creator_permissions, but without the permissions to the
+    child objects of the project. Creating a project does not make the user an admin of the
+    environments that others create in it, the same as the admin role of the project.
+    """
+    if user.is_superuser:
+        return None
+    actions = set(settings.ANSIBLE_BASE_CREATOR_DEFAULTS)
+    content_type = permission_registry.content_type_model.objects.get_for_model(project)
+    needed = {codename for codename in content_type.dab_permissions.values_list('codename', flat=True) if codename.split('_', 1)[0] in actions}
+    if not needed - set(RoleEvaluation.get_permissions(user, project)) - set(user.singleton_permissions()):
+        return None
+    name = settings.ANSIBLE_BASE_ROLE_CREATOR_NAME.format(obj=project, cls=type(project))
+    rd, _created = RoleDefinition.objects.get_or_create(permissions=needed, name=name, defaults={'content_type': content_type})
+    assignment = rd.give_permission(user, project)
+    maybe_reverse_sync_assignment(assignment)
+    return assignment
+
+
 def give_creator_permissions(user, obj):
     from awx.main.signals import disable_activity_stream
 
-    assignment = RoleDefinition.objects.give_creator_permissions(user, obj)
+    if obj._meta.model_name == 'project':
+        assignment = _give_project_creator_permissions(user, obj)
+    else:
+        assignment = RoleDefinition.objects.give_creator_permissions(user, obj)
     if assignment:
         with disable_rbac_sync():
             old_role = get_role_from_object_role(assignment.object_role)

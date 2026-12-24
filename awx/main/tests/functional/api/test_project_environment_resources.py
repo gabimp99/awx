@@ -3,6 +3,8 @@ from unittest import mock
 
 import pytest
 
+from ansible_base.rbac.models import RoleDefinition
+
 from awx.api.generics import CopyAPIView
 from awx.api.versioning import reverse
 from awx.api.views import ProjectCopy
@@ -155,6 +157,7 @@ class TestCRUD:
         assert copied.extra_vars == production.extra_vars
         assert (copied.inventory, list(copied.credentials.all())) == ((prod_inventory, [prod_credential]) if can_use else (None, []))
         assert copied.missing_resources is not can_use
+        assert rando.has_obj_perm(copied, 'change')
 
 
 @pytest.mark.django_db
@@ -296,6 +299,12 @@ class TestSavedPrompts:
 @pytest.mark.django_db
 class TestPermissions:
     """Choosing an environment can not be a way to use an inventory or credential without permission"""
+
+    @pytest.fixture(autouse=True)
+    def environment_roles(self, setup_managed_roles, production, staging, rando):
+        """The use role of an environment does not give access to what it has"""
+        for env in (production, staging):
+            RoleDefinition.objects.get(name='ProjectEnvironment Use').give_permission(rando, env)
 
     @pytest.fixture
     def grant(self, prod_inventory, prod_credential, rando):
@@ -445,10 +454,12 @@ class TestLaunchPreview:
         url = reverse('api:job_template_launch', kwargs={'pk': jt.pk})
         return get(f'{url}?project_environment={environment}', user, expect=expect).data
 
-    def test_defaults_of_environment(self, get, jt, production, staging, rando):
+    def test_defaults_of_environment(self, get, jt, production, staging, rando, setup_managed_roles):
         jt.project_environment = staging
         jt.save()
         jt.execute_role.members.add(rando)
+        self.preview(get, jt, rando, production.pk, expect=400)
+        RoleDefinition.objects.get(name='ProjectEnvironment Read').give_permission(rando, production)
         data = self.preview(get, jt, rando, production.pk)
         defaults = data['defaults']
         assert defaults['inventory']['name'] == 'prod-inv'
@@ -459,6 +470,21 @@ class TestLaunchPreview:
         jt.refresh_from_db()
         assert jt.project_environment == staging
         assert self.preview(get, jt, rando, '')['defaults']['inventory']['name'] == 'test-inv'
+
+    def test_can_use(self, get, jt, production, staging, prod_inventory, prod_credential, rando, setup_managed_roles):
+        jt.project_environment = staging
+        jt.save()
+        jt.execute_role.members.add(rando)
+        RoleDefinition.objects.get(name='ProjectEnvironment Read').give_permission(rando, production)
+        assert self.preview(get, jt, rando, production.pk)['can_use_project_environment'] is False
+        RoleDefinition.objects.get(name='ProjectEnvironment Use').give_permission(rando, production)
+        assert self.preview(get, jt, rando, production.pk)['can_use_project_environment'] is False
+        prod_inventory.use_role.members.add(rando)
+        prod_credential.use_role.members.add(rando)
+        assert self.preview(get, jt, rando, production.pk)['can_use_project_environment'] is True
+        # The default one is delegated with the job template
+        assert self.preview(get, jt, rando, staging.pk)['can_use_project_environment'] is True
+        assert self.preview(get, jt, rando, '')['can_use_project_environment'] is True
 
     def test_passwords(self, get, jt, production, machine_credential, admin_user):
         machine_credential.inputs = {'username': 'me', 'password': 'ASK'}

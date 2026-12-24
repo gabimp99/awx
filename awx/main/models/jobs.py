@@ -954,6 +954,10 @@ class Job(UnifiedJob, JobOptions, SurveyJobMixin, JobNotificationMixin, TaskMana
         if self.scm_branch:
             for name in prefixes:
                 r['{}_job_scm_branch'.format(name)] = self.scm_branch
+        if self.project_environment:
+            for name in prefixes:
+                r['{}_project_environment_id'.format(name)] = self.project_environment.pk
+                r['{}_project_environment_name'.format(name)] = self.project_environment.name
         if self.job_template:
             for name in prefixes:
                 r['{}_job_template_id'.format(name)] = self.job_template.pk

@@ -144,9 +144,15 @@ def get_permissions_for_role(role_field, children_map, apps):
         ct = ContentType.objects.get_for_model(apps.get_model('main', 'ExecutionEnvironment'))
         perm_list.extend(list(Permission.objects.filter(content_type=ct)))
 
+    # Project environments do not have roles in the old system, and did not exist when this ran as a migration
+    environment_permissions = Permission.objects.filter(content_type__model='projectenvironment')
+    if role_field.name == 'admin_role' and role_field.model._meta.model_name == 'organization':
+        perm_list.extend(list(environment_permissions))
+
     # more special cases for those same above special org-level roles
     if role_field.name == 'auditor_role':
         perm_list.append(Permission.objects.get(codename='view_notificationtemplate'))
+        perm_list.extend(list(environment_permissions.filter(codename__startswith='view_')))
 
     return perm_list
 
@@ -289,11 +295,10 @@ def get_or_create_managed(name, description, ct, permissions, RoleDefinition):
     return role_definition
 
 
-def setup_managed_role_definitions(apps, schema_editor):
+def sync_managed_role_definitions(apps):
     """
-    Idempotent method to create or sync the managed role definitions
+    Idempotent method to create or sync the managed role definitions, returns the list of them
     """
-    logger.info('Running data migration setup_managed_role_definitions')
     to_create = {
         'object_admin': '{cls.__name__} Admin',
         'org_admin': 'Organization Admin',
@@ -339,6 +344,9 @@ def setup_managed_role_definitions(apps, schema_editor):
         if 'org_children' in to_create and (cls_name not in ('organization', 'instancegroup', 'team')):
             org_child_perms = object_perms.copy()
             org_child_perms.add(Permission.objects.get(codename='view_organization'))
+            if cls_name == 'projectenvironment':
+                # Environments are created in a project, so it has to be visible
+                org_child_perms.add(Permission.objects.get(codename='view_project'))
 
             managed_role_definitions.append(
                 get_or_create_managed(
@@ -366,6 +374,9 @@ def setup_managed_role_definitions(apps, schema_editor):
                         if other_perm.codename == 'use_inventory':
                             perm_list.append(other_perm)
                             break
+                # Who can edit an environment can also use it
+                if action == 'edit':
+                    perm_list.extend(other_perm for other_perm in object_perms if other_perm.codename == 'use_projectenvironment')
                 managed_role_definitions.append(
                     get_or_create_managed(
                         to_create['special'].format(cls=cls, action=action.title()),
@@ -375,6 +386,19 @@ def setup_managed_role_definitions(apps, schema_editor):
                         RoleDefinition,
                     )
                 )
+
+        # Only this model has a role to view a single object, because its other roles are given to
+        # users who may not have any role in the project.
+        if cls_name == 'projectenvironment':
+            managed_role_definitions.append(
+                get_or_create_managed(
+                    f'{cls.__name__} Read',
+                    f'Has view permissions to a single {cls._meta.verbose_name}',
+                    ct,
+                    [perm for perm in object_perms if perm.codename.startswith('view_')],
+                    RoleDefinition,
+                )
+            )
 
     if 'org_admin' in to_create:
         managed_role_definitions.append(
@@ -422,6 +446,17 @@ def setup_managed_role_definitions(apps, schema_editor):
         )
     )
 
+    return managed_role_definitions
+
+
+def setup_managed_role_definitions(apps, schema_editor):
+    """
+    Idempotent method to create or sync the managed role definitions, and delete the ones that are not expected
+    """
+    logger.info('Running data migration setup_managed_role_definitions')
+    managed_role_definitions = sync_managed_role_definitions(apps)
+    RoleDefinition = apps.get_model('dab_rbac', 'RoleDefinition')
+
     unexpected_role_definitions = (
         RoleDefinition.objects.filter(managed=True)
         .exclude(pk__in=[rd.pk for rd in managed_role_definitions])
@@ -430,6 +465,25 @@ def setup_managed_role_definitions(apps, schema_editor):
     for role_definition in unexpected_role_definitions:
         logger.info(f'Deleting old managed role definition {role_definition.name}, pk={role_definition.pk}')
         role_definition.delete()
+
+
+def add_project_environment_roles(apps, schema_editor):
+    """
+    Create the roles of project environments, and add their permissions to the organization roles.
+    This does not delete any role definition, because users may have been assigned to them.
+    """
+    sync_managed_role_definitions(apps)
+
+    Permission = apps.get_model('dab_rbac', 'DABPermission')
+    RoleDefinition = apps.get_model('dab_rbac', 'RoleDefinition')
+    for role_definition in RoleDefinition.objects.filter(name='Platform Auditor'):
+        role_definition.permissions.add(Permission.objects.get(codename='view_projectenvironment'))
+
+
+def remove_project_environment_roles(apps, schema_editor):
+    # Deletes on cascade the permissions, the roles for this type, and their assignments
+    apps.get_model('dab_rbac', 'RoleDefinition').objects.filter(name='Organization ProjectEnvironment Admin').delete()
+    apps.get_model('dab_rbac', 'DABContentType').objects.filter(app_label='main', model='projectenvironment').delete()
 
 
 def get_team_to_team_relationships(apps, team_member_role):

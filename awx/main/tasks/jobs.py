@@ -1408,7 +1408,7 @@ class RunJob(SourceControlMixin, BaseTask):
         if job.job_template and settings.ALLOW_JINJA_IN_EXTRA_VARS == 'template':
             safe_dict = job.job_template.extra_vars_dict
             if job.project_environment:
-                # Same as above, because project admins already control the content of the playbooks
+                # Same as above, because only the admins of the project or the environment can add them
                 safe_dict.update(job.project_environment.extra_vars_dict)
 
         return self._write_extra_vars_file(private_data_dir, extra_vars, safe_dict)

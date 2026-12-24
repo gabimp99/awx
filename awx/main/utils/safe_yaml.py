@@ -81,3 +81,14 @@ def sanitize_jinja(arg):
         if re.search(r'\{%[^%]+%}', arg) is not None:
             raise ValueError('Inline Jinja variables are not allowed.')
     return arg
+
+
+def has_jinja(value):
+    """
+    Tell if a value, or anything inside of it, could be evaluated as a Jinja template
+    """
+    if isinstance(value, dict):
+        return any(has_jinja(item) for pair in value.items() for item in pair)
+    if isinstance(value, (list, tuple, set)):
+        return any(has_jinja(item) for item in value)
+    return isinstance(value, str) and ('{{' in value or '{%' in value)

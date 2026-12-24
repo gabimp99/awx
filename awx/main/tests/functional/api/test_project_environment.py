@@ -2,6 +2,8 @@ from unittest import mock
 
 import pytest
 
+from ansible_base.rbac.models import RoleDefinition
+
 from awx.api.generics import CopyAPIView
 from awx.api.versioning import reverse
 from awx.main.models import (
@@ -81,7 +83,7 @@ class TestEnvironmentCRUD:
         assert (env.project, env.name, env.scm_branch) == (project, 'staging', 'develop')
         assert r.data['type'] == 'project_environment'
         assert r.data['related']['project'] == reverse('api:project_detail', kwargs={'pk': project.pk})
-        assert r.data['summary_fields']['user_capabilities'] == {'edit': True, 'delete': True}
+        assert r.data['summary_fields']['user_capabilities'] == {'edit': True, 'delete': True, 'use': True, 'admin': True}
 
     def test_create_and_list_top_level(self, get, post, project, admin_user):
         url = reverse('api:project_environment_list')
@@ -156,16 +158,11 @@ class TestEnvironmentRBAC:
         post(reverse('api:project_environment_list'), {'name': 'x', 'scm_branch': 'x', 'project': foreign_env.project_id}, rando, expect=403)
 
     def test_job_template_executor(self, get, env_jt, staging, foreign_env, rando, launch):
-        """Without access to the project, can see and launch what the job template prompts for"""
-        url = reverse('api:project_environment_list')
+        """Without access to the project, can only see and launch the default environment of the job template"""
         env_jt.execute_role.members.add(rando)
-        assert {e['name'] for e in get(url, rando, expect=200).data['results']} == {'production', 'staging'}
-        job = Job.objects.get(pk=launch(env_jt, rando, {'project_environment': staging.pk}).data['id'])
-        assert job.scm_branch == 'develop'
-
-        env_jt.ask_project_environment_on_launch = False
-        env_jt.save()
-        assert get(url, rando, expect=200).data['count'] == 0
+        assert [e['name'] for e in get(reverse('api:project_environment_list'), rando, expect=200).data['results']] == ['production']
+        assert Job.objects.get(pk=launch(env_jt, rando).data['id']).scm_branch == 'v1.4.0'
+        launch(env_jt, rando, {'project_environment': staging.pk}, expect=403)
 
 
 @pytest.mark.django_db
@@ -394,9 +391,11 @@ class TestSavedPrompts:
             jobs = {node.identifier: env_jt.create_unified_job(**node.get_job_kwargs()).scm_branch for node in wfj.workflow_job_nodes.all()}
             assert sorted(jobs.values()) == ['develop', 'v1.4.0']
 
-    def test_bulk(self, post, env_jt, staging, foreign_env, organization, rando):
+    def test_bulk(self, post, env_jt, staging, foreign_env, organization, rando, setup_managed_roles):
         organization.member_role.members.add(rando)
         env_jt.execute_role.members.add(rando)
+        for env in (staging, foreign_env):
+            RoleDefinition.objects.get(name='ProjectEnvironment Use').give_permission(rando, env)
         url = reverse('api:bulk_job_launch')
         with mock.patch('awx.main.models.unified_jobs.UnifiedJob.signal_start', return_value=True):
             post(url, {'jobs': [{'unified_job_template': env_jt.pk, 'project_environment': foreign_env.pk}]}, rando, expect=400)
@@ -418,3 +417,28 @@ def test_project_update_fetches_all_branches(project, has_environment):
         task.build_extra_vars_file(project_update, '/tmp')
     extra_vars = write.call_args.args[1]
     assert ('scm_refspec' in extra_vars) is has_environment
+
+
+@pytest.mark.django_db
+class TestJobs:
+    @pytest.fixture
+    def jobs(self, env_jt, staging):
+        without = JobTemplate.objects.create(name='other', project=env_jt.project, inventory=env_jt.inventory, playbook='helloworld.yml')
+        return [env_jt.create_unified_job(), env_jt.create_unified_job(project_environment=staging), without.create_unified_job()]
+
+    def test_filter(self, get, jobs, env_jt, staging, admin_user):
+        url = reverse('api:unified_job_list')
+        results = get(url, admin_user, expect=200).data['results']
+        assert {r['id']: r['summary_fields'].get('project_environment', {}).get('name') for r in results} == {
+            jobs[0].pk: 'production',
+            jobs[1].pk: 'staging',
+            jobs[2].pk: None,
+        }
+        assert get(f'{url}?job__project_environment__name__icontains=stag', admin_user, expect=200).data['count'] == 1
+        assert get(f'{url}?job__project_environment={staging.pk}', admin_user, expect=200).data['results'][0]['id'] == jobs[1].pk
+
+    def test_variables(self, jobs):
+        """So that the playbook knows where it is running"""
+        for prefix in ('awx', 'tower'):
+            assert [job.awx_meta_vars().get(f'{prefix}_project_environment_name') for job in jobs] == ['production', 'staging', None]
+            assert jobs[0].awx_meta_vars()[f'{prefix}_project_environment_id'] == jobs[0].project_environment_id

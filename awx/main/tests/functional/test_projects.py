@@ -438,9 +438,8 @@ def test_create_project_when_creator_role_has_no_legacy_equivalent(post, organiz
 
     # Keep the Controller compatibility boundary safe even if DAB returns a
     # creator assignment that cannot be represented by a legacy role.
-    with mock.patch.object(
-        RoleDefinition.objects,
-        'give_creator_permissions',
+    with mock.patch(
+        'awx.main.models.rbac._give_project_creator_permissions',
         side_effect=lambda user, obj: custom_rd.give_permission(user, obj),
     ):
         result = post(

@@ -1402,38 +1402,60 @@ class ProjectAccess(NotificationAttachMixin, BaseAccess):
 class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
     """
     I can see project environments when:
+     - I have view permission to the environment.
      - I can see the project.
-     - I can execute a job template of the project that prompts for the environment,
-       otherwise there would be no way to know what can be provided on launch.
-    I can create/change/delete project environments when:
-     - I am an admin of the project.
+     - I can execute a job template that uses the environment by default.
+    I can create project environments when:
+     - I am an admin of the project, or can add environments to it.
      - I have use access to the inventory and credentials that I add.
+    I can change project environments when:
+     - I have edit or change permission to the environment, or am an admin of the project.
+     - I have use access to the inventory and credentials that I add.
+    I can admin project environments, which is needed to lock and unlock them, to change what they
+    protect, and to manage who has access, when:
+     - I have change permission to the environment. Being an admin of the project is not enough.
+    I can delete project environments when:
+     - I have delete permission to the environment.
+     - I am an admin of the project, and the environment is not protected.
     I can use a project environment when:
-     - I have use access to its inventory and credentials, unless the job
-       template already uses them.
+     - The job template already uses it by default.
+     - I have use permission to the environment, or can change it. I also need use access to its
+       inventory and credentials, except for the ones that the job template already uses. So the
+       roles of an environment never give access to the inventory and credentials that it has.
     """
 
     model = ProjectEnvironment
     select_related = ('created_by', 'modified_by', 'project', 'inventory')
-    prefetch_related = ('credentials__credential_type',)
+    prefetch_related = ('credentials__credential_type', 'allowed_inventories')
 
     def filtered_queryset(self):
-        promptable_jts = JobTemplate.access_qs(self.user, 'execute').filter(ask_project_environment_on_launch=True, project__isnull=False)
-        return self.model.objects.filter(Q(project__in=Project.access_ids_qs(self.user, 'view')) | Q(project__in=promptable_jts.values('project')))
+        return self.model.objects.filter(
+            Q(pk__in=self.model.access_ids_qs(self.user, 'view'))
+            | Q(project__in=Project.access_ids_qs(self.user, 'view'))
+            | Q(pk__in=JobTemplate.access_qs(self.user, 'execute').filter(project_environment__isnull=False).values('project_environment'))
+        )
 
     @check_superuser
     def can_add(self, data):
         if not data:  # So the browseable API will work
-            return Project.access_qs(self.user, 'change').exists()
-        return self.check_related('project', Project, data, mandatory=True) and self.check_related('inventory', Inventory, data, role_field='use_role')
+            return Project.access_qs(self.user, 'change').exists() or Project.access_qs(self.user, 'add_projectenvironment').exists()
+        project = get_object_from_data('project', Project, data)
+        if not project or not (self.user in project.admin_role or self.user.has_obj_perm(project, 'add_projectenvironment')):
+            return False
+        return self.check_related('inventory', Inventory, data, role_field='use_role')
 
     @check_superuser
     def can_change(self, obj, data):
-        return (
-            self.user in obj.project.admin_role
-            and self.check_related('project', Project, data, obj=obj)
-            and self.check_related('inventory', Inventory, data, obj=obj, role_field='use_role')
-        )
+        # The serializer checks the fields that only admins can change, because it knows their final values
+        return self.has_edit_permission(obj) and self.check_related('inventory', Inventory, data, obj=obj, role_field='use_role')
+
+    @check_superuser
+    def can_admin(self, obj, data):
+        return self.user.has_obj_perm(obj, 'change')
+
+    @check_superuser
+    def can_delete(self, obj):
+        return self.user.has_obj_perm(obj, 'delete') or (not obj.protected and self.user in obj.project.admin_role)
 
     @check_superuser
     def can_use(self, obj, template=None):
@@ -1445,10 +1467,20 @@ class ProjectEnvironmentAccess(UnifiedCredentialsMixin, BaseAccess):
             if template.inventory_id == obj.inventory_id:
                 inventory = None
             credentials = credentials.exclude(pk__in=template.credentials.values('pk'))
-        return (inventory is None or self.user in inventory.use_role) and not credentials.exists()
+        return self.has_use_permission(obj) and (inventory is None or self.user in inventory.use_role) and not credentials.exists()
 
-    def can_delete(self, obj):
-        return self.can_change(obj, None)
+    def has_edit_permission(self, obj):
+        return self.user.has_obj_perm(obj, 'edit') or self.user.has_obj_perm(obj, 'change') or self.user in obj.project.admin_role
+
+    def has_use_permission(self, obj):
+        return self.user.has_obj_perm(obj, 'use') or self.has_edit_permission(obj)
+
+    def get_user_capabilities(self, obj, **kwargs):
+        user_capabilities = super().get_user_capabilities(obj, **kwargs)
+        user_capabilities['delete'] = self.can_delete(obj)
+        user_capabilities['use'] = self.can_use(obj)
+        user_capabilities['admin'] = self.can_admin(obj, None)
+        return user_capabilities
 
 
 class ProjectUpdateAccess(BaseAccess):
@@ -1563,7 +1595,7 @@ class JobTemplateAccess(NotificationAttachMixin, UnifiedCredentialsMixin, BaseAc
         project_environment = get_value(ProjectEnvironment, 'project_environment')
         if project_environment and not ProjectEnvironmentAccess(self.user).can_use(project_environment):
             if self.save_messages:
-                self.messages['project_environment'] = [_('You do not have use permission on the inventory and credentials of the project environment')]
+                self.messages['project_environment'] = [_('You do not have use permission on the project environment, or on its inventory and credentials')]
             return False
 
         project = get_value(Project, 'project')

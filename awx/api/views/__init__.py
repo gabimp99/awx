@@ -93,6 +93,7 @@ from awx.api.generics import (
 from awx.api.views.labels import LabelSubListCreateAttachDetachView
 from awx.api.versioning import reverse
 from awx.main import models
+from awx.main.models.rbac import give_creator_permissions
 from awx.main.utils import (
     camelcase_to_underscore,
     extract_ansible_vars,
@@ -1296,6 +1297,8 @@ class ProjectCopy(CopyAPIView):
     @staticmethod
     def deep_copy_permission_check_func(user, new_objs):
         for environment in new_objs:
+            # Same as creating it, otherwise nobody in the project could unlock it
+            give_creator_permissions(user, environment)
             inventory = environment.inventory
             if inventory and not user.can_access(models.Inventory, 'use', inventory):
                 environment.inventory = None
@@ -2825,14 +2828,16 @@ class JobTemplateLaunch(RetrieveAPIView):
             environment = models.ProjectEnvironment.objects.filter(pk=environment_id, project=obj.project_id).first() if environment_id.isdigit() else None
             if environment is None or not self.request.user.can_access(models.ProjectEnvironment, 'read', environment):
                 raise ParseError({'project_environment': [_('This environment does not belong to the project of the job template.')]})
-            self.template_environment = obj.project_environment
+            self.environment_context = {
+                'template_environment': obj.project_environment,
+                'can_use_project_environment': self.request.user.can_access(models.ProjectEnvironment, 'use', environment, obj),
+            }
             obj.project_environment = environment  # not saved
         return obj
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
-        if hasattr(self, 'template_environment'):
-            context['template_environment'] = self.template_environment
+        context.update(getattr(self, 'environment_context', {}))
         return context
 
     def update_raw_data(self, data):

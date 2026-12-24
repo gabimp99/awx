@@ -17,7 +17,7 @@ An environment has the following fields. Only the first two are required.
 | `extra_vars`  | Added to the variables of the Job Template, and win if both have the same one   |
 | `locked`      | Do not allow another inventory or branch, see [below](#locked-environments)     |
 
-Only `git` and `svn` projects can have environments.
+Only `git` and `svn` projects can have environments. Each one has its own [roles](#roles).
 
 These are not related to [execution environments](./execution_environments.md), which are
 the container images that jobs run in.
@@ -66,17 +66,33 @@ the environment is used. A Job Template can not have both a `project_environment
 `scm_branch`, because the branch would never be used.
 
 `GET /api/v2/job_templates/N/launch/` includes the values of the default environment in its
-`defaults`. Add `?project_environment=42` to see the values of another one. The web interface
+`defaults`. Add `?project_environment=42` to see the values of another one, and in
+`can_use_project_environment` whether you are allowed to provide it. The web interface
 uses this to fill in the prompts when an environment is selected.
 
 The job saves the values that it used, so editing the environment later does not change what
-is shown for past jobs.
+is shown for past jobs. To list the jobs of an environment, use
+`GET /api/v2/unified_jobs/?job__project_environment__name=production`, or the filter in the list of
+jobs of the web interface.
+
+Playbooks can know where they run with these variables. They are only defined if the job has an environment,
+and there is also a copy of each one that starts with `tower_`:
+
+| Variable                       | Example      |
+| ------------------------------ | ------------ |
+| `awx_project_environment_id`   | `42`         |
+| `awx_project_environment_name` | `production` |
+
+```yaml
+- name: Notify the release
+  when: awx_project_environment_name | default('') == 'production'
+```
 
 ### Differences With Branch Override
 
 [Branch override](./job_branch_override.md) lets users run any branch, which needs
 `allow_override` in the project. Environments do not need it, because users can only
-choose from the list that the admins of the project maintain.
+choose from the ones that they have the `use` role on.
 Both features can be used in the same project.
 
 The rest of the document about branch override also applies to environments: the branch
@@ -96,6 +112,8 @@ of the code only runs on the machines it is meant for. A locked environment need
    the environment was locked, and to relaunching older jobs.
  - `ask_inventory_on_launch` and `ask_scm_branch_on_launch` are `false` in the response of
    `GET /api/v2/job_templates/N/launch/?project_environment=42`.
+ - The environment is [protected](#protected-environments), so only its admins can unlock it or change its
+   inventory and its branch.
 
 This limits what can run in the environment, but it does not reserve the inventory. A Job
 Template that does not use the environment can still use the same inventory, if the user has
@@ -135,7 +153,7 @@ It does not apply to:
  - Ad hoc commands, because they do not run code of a project. They need the `adhoc` role on the inventory.
  - Inventory updates.
  - Hosts with the same name that were added by hand to another inventory.
- - Editing the environment. Project admins can still change its branch, which is how a release is promoted.
+ - Editing the environment. Its admins can still change its branch, which is how a release is promoted.
 
 ### Playbooks and Project Updates
 
@@ -177,22 +195,69 @@ the project. Updating the project does not update again the environments of `svn
 ones that use a reference that is not a branch or a tag, such as `refs/pull/62/head`. Their playbooks
 are updated when a job runs in them.
 
-### Permissions
+### Roles
 
- - Admins of the project can create, edit and delete its environments.
- - Environments are visible to users who can view the project, and to users who can
-   execute a Job Template that prompts for them.
- - Adding an inventory or a credential to an environment needs the `use` role on it.
- - Choosing an environment in a Job Template, on launch, in a schedule or in a workflow node
-   needs the `use` role on its inventory and credentials, except for the ones that the Job
-   Template already has. The `execute` role is enough to launch a Job Template with its
-   default environment, the same as with its default inventory and credentials.
+Environments have roles like the other resources. They can be assigned to users and teams.
+
+| Role                       | View | Use | Edit | Unlock, change what is protected, manage access | Delete |
+| -------------------------- | ---- | --- | ---- | ----------------------------------------------- | ------ |
+| `ProjectEnvironment Read`  | yes  |     |      |                                                 |        |
+| `ProjectEnvironment Use`   | yes  | yes |      |                                                 |        |
+| `ProjectEnvironment Edit`  | yes  | yes | yes  |                                                 |        |
+| `ProjectEnvironment Admin` | yes  | yes | yes  | yes                                             | yes    |
+
+`Organization ProjectEnvironment Admin` gives the last one in all the projects of an organization, and also
+allows creating environments and viewing the projects. Organization admins have it too.
+
+The user who creates an environment is its admin. This includes the environments that are created by
+copying a project.
+
+ - **Use** is needed to choose an environment in a Job Template, on launch, in a schedule, or in a workflow
+   node. The default environment of a Job Template is the exception: the `execute` role on the Job Template
+   is enough, the same as with its default inventory and credentials.
+ - **Edit** allows changing the name, the description, the branch, the inventory, the credentials and the
+   variables, but not `locked`. Only admins can add variables with Jinja expressions, because those run code.
+
+For example, to let a team launch a Job Template in staging but not in production, give it the `execute`
+role on the Job Template and the `use` role on the staging environment only. Do not set production as the
+default environment of the Job Template, because then it could be launched there.
+
+#### Protected Environments
+
+An environment is `protected` if it is locked, or if it is in the list of a locked inventory. Then only
+its admins can change its `scm_branch` and `inventory`. Changing `locked` always needs the admin role.
+
+#### Relation to Other Roles
+
+| Role                                         | What it allows in the environments of the project                                 |
+| -------------------------------------------- | --------------------------------------------------------------------------------- |
+| Project `use`, `update`                      | View                                                                              |
+| Project `admin`                              | Create, use, and edit, and delete the ones that are not protected                 |
+| Job Template `execute`, `admin`              | View the default environment of the Job Template, and launch it there             |
+| Inventory or credential, any role            | Nothing                                                                           |
+
+ - The admins of a project can not unlock an environment or change what it protects, unless they are also its
+   admins. They can still change the URL of the project or delete it, so do not give the `admin` role of the
+   project to users who should not decide what runs in production.
+ - The roles of an environment never give access to its inventory and credentials. Adding them to the
+   environment needs the `use` role on them. Using the environment also needs it, except for the ones that
+   the Job Template already has.
+ - The roles of an environment do not give access to its project. Users who also need to find it in the
+   web interface need a role on the project, for example `use`.
+ - Nothing can be launched with the roles of an environment alone. The `execute` role on the Job Template is
+   always needed.
+
+The roles only apply to choosing an environment. Schedules and workflow nodes that already have one keep
+working if the user who runs them can not use it, the same as with their inventory.
+
+When upgrading from a version without these roles, nobody is made the admin of the environments that already
+existed. Organization admins can assign the roles.
 
 ### Things to Consider
 
  - Editing an environment affects everything that uses it. This allows
-   promoting a release in a single place, but it also means that project admins decide
-   what runs in Job Templates they may not have access to.
+   promoting a release in a single place, but it also means that the users who can edit it
+   decide what runs in Job Templates they may not have access to. Lock it if that is not wanted.
  - Relaunching a job uses the values that its environment has now, not the ones it had
    when the job was first launched.
  - If the inventory or a credential of an environment is deleted, then `missing_resources`
@@ -202,7 +267,7 @@ are updated when a job runs in them.
    the form in the web interface also does it.
  - Credentials that prompt for a password on launch can not be added to an environment.
  - Jinja expressions in `extra_vars` are evaluated in the same cases as the ones in the
-   variables of a Job Template, because project admins already control the playbooks. Do not
+   variables of a Job Template, because only the admins of the project or the environment can add them. Do not
    put secrets in them, since everyone who can view the environment can read them.
  - An environment can not be deleted while Job Templates, schedules, workflow nodes, or
    active workflow jobs use it, and the API responds with a 409 that lists them. If the

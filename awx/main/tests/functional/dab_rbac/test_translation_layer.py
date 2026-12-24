@@ -112,7 +112,7 @@ def test_role_migration_matches(request, model, setup_managed_roles):
             assert new_codenames == set(old_codenames)
 
     # In the old system these models did not have object-level roles, all others expect some model roles
-    if model._meta.model_name not in ('notificationtemplate', 'executionenvironment'):
+    if model._meta.model_name not in ('notificationtemplate', 'executionenvironment', 'projectenvironment'):
         assert role_ct > 0
 
 

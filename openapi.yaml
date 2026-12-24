@@ -29252,6 +29252,11 @@ components:
         inventory_needed_to_start:
           type: string
           readOnly: true
+        can_use_project_environment:
+          type: boolean
+          readOnly: true
+          description: False if you are not allowed to provide on launch the project
+            environment that this response is for.
         job_template_data:
           type: string
           readOnly: true
@@ -34870,6 +34875,11 @@ components:
           description: Always run this environment on its inventory and with its branch.
             Another inventory or branch can not be provided on launch, so that each
             version of the code only runs on the machines it is meant for.
+        protected:
+          type: boolean
+          readOnly: true
+          description: Only the admins of the environment can change its branch and
+            inventory. This is when it is locked, or allowed in a locked inventory.
         status:
           enum:
           - never updated

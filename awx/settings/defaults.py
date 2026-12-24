@@ -1132,7 +1132,7 @@ ANSIBLE_BASE_ROLE_PRECREATE = {}
 ANSIBLE_BASE_ROLE_CREATOR_NAME = '{cls.__name__} Creator'
 
 # Permissions a user will get when creating a new item
-ANSIBLE_BASE_CREATOR_DEFAULTS = ['change', 'delete', 'execute', 'use', 'adhoc', 'approve', 'update', 'view']
+ANSIBLE_BASE_CREATOR_DEFAULTS = ['change', 'delete', 'execute', 'use', 'adhoc', 'approve', 'update', 'view', 'edit']
 
 # Temporary, for old roles API compatibility, save child permissions at organization level
 ANSIBLE_BASE_CACHE_PARENT_PERMISSIONS = True

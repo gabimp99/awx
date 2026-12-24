@@ -229,6 +229,12 @@ def project(organization):
 
 
 @pytest.fixture
+def project_environment(project):
+    # Has the branch of the project, so its playbooks are known without an update
+    return project.environments.create(name='test-env', scm_branch=project.scm_branch)
+
+
+@pytest.fixture
 @mock.patch.object(Project, "update", lambda self, **kwargs: None)
 def manual_project(organization):
     prj = Project.objects.create(

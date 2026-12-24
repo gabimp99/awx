@@ -13,3 +13,5 @@ summary: >-
   Its branch has to have the playbook of the job template. Locked environments
   do not accept another inventory or branch, and locked inventories only accept jobs of
   their allowed environments (/api/v2/inventories/{id}/allowed_environments/).
+  Environments have the roles Read, Use, Edit and Admin, and only their admins can unlock them or
+  change the branch and inventory of the protected ones.

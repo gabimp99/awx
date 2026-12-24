@@ -37,6 +37,10 @@ class ProjectEnvironment(CommonModelNameNotUnique):
     # Prompts that a locked environment does not accept
     LOCKED_FIELDS = ('inventory', 'scm_branch')
 
+    # What can only be changed by the admins of the environment, always or only while it is protected
+    ADMIN_FIELDS = ('locked',)
+    PROTECTED_FIELDS = ('inventory', 'scm_branch')
+
     STATUS_CHOICES = [
         ('never updated', _('Never Updated')),
         ('pending', _('Pending')),
@@ -48,6 +52,11 @@ class ProjectEnvironment(CommonModelNameNotUnique):
         app_label = 'main'
         unique_together = (('project', 'name'),)
         ordering = ('project', 'name')
+        permissions = [
+            ('use_projectenvironment', 'Can use project environment in a job template'),
+            # The change permission is the one of the admins, because it also allows managing who has access.
+            ('edit_projectenvironment', 'Can edit project environment, except for what it protects'),
+        ]
 
     project = models.ForeignKey(
         'Project',
@@ -124,6 +133,14 @@ class ProjectEnvironment(CommonModelNameNotUnique):
         super().save(*args, **kwargs)
         if needs_update:
             self.update_playbooks()
+
+    @property
+    def protected(self):
+        """
+        If it decides which code runs on certain machines, either because it is
+        locked or because a locked inventory only accepts jobs of some environments.
+        """
+        return self.locked or any(inventory.locked for inventory in self.allowed_inventories.all())
 
     def update_playbooks(self):
         """
